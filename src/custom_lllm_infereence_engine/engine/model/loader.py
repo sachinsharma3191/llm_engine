@@ -1,12 +1,22 @@
+
 from dataclasses import dataclass
+from time import perf_counter
 
 import torch
+from transformers import AutoModelForCausalLM
 
 from custom_lllm_infereence_engine.engine.model.config import (
     ModelConfig,
+    ModelConfigLoader,
 )
+
+from custom_lllm_infereence_engine.engine.model.device import (
+    DeviceManager, DeviceType,
+)
+
 from custom_lllm_infereence_engine.engine.model.precision import (
     PrecisionType,
+    PrecisionManager,
 )
 
 
@@ -31,25 +41,89 @@ class ModelLoader:
         device: torch.device,
         precision: PrecisionType,
     ) -> LoadedModel:
-        raise NotImplementedError
+
+        start = perf_counter()
+
+        # 1. Validate requested precision.
+        precision = PrecisionManager.select_precision(
+            device,
+            precision,
+        )
+
+        dtype = PrecisionManager.get_dtype(precision)
+
+        # 2. Read model configuration.
+        config = ModelConfigLoader.load(model_id)
+
+        # 3. Load model weights.
+        model = AutoModelForCausalLM.from_pretrained(
+            model_id,
+            dtype=dtype,
+            device_map={"": str(device)},
+            low_cpu_mem_usage=True,
+            use_safetensors=True,
+            trust_remote_code=False,
+        )
+
+        # 4. Prepare model for inference.
+        ModelLoader.prepare_for_inference(model)
+
+        # 5. Verify device and precision.
+        ModelLoader.validate_model_placement(
+            model,
+            device,
+            dtype,
+        )
+
+        # 6. Wait for device operations to finish.
+        DeviceManager.synchronize(device)
+
+        # 7. Collect model statistics.
+        parameter_count = ModelLoader.count_parameters(model)
+
+        weight_memory = ModelLoader.calculate_weight_memory(
+            model
+        )
+
+        loading_time = perf_counter() - start
+
+        return LoadedModel(
+            model=model,
+            config=config,
+            device=device,
+            precision=precision,
+            parameter_count=parameter_count,
+            weight_memory_bytes=weight_memory,
+            loading_time_seconds=loading_time,
+        )
 
     @staticmethod
     def count_parameters(
         model: torch.nn.Module,
     ) -> int:
-        raise NotImplementedError
+
+        return sum(
+            parameter.numel()
+            for parameter in model.parameters()
+        )
 
     @staticmethod
     def calculate_weight_memory(
         model: torch.nn.Module,
     ) -> int:
-        raise NotImplementedError
+
+        return sum(
+            parameter.numel() * parameter.element_size()
+            for parameter in model.parameters()
+        )
 
     @staticmethod
     def prepare_for_inference(
         model: torch.nn.Module,
     ) -> None:
-        raise NotImplementedError
+
+        model.eval()
+        model.requires_grad_(False)
 
     @staticmethod
     def validate_model_placement(
@@ -57,4 +131,35 @@ class ModelLoader:
         device: torch.device,
         dtype: torch.dtype,
     ) -> None:
-        raise NotImplementedError
+
+        expected_index = device.index
+
+        if device.type == DeviceType.CUDA and expected_index is None:
+            expected_index = torch.cuda.current_device()
+
+
+        elif device.type == DeviceType.MPS and expected_index is None:
+            expected_index = 0
+
+        for name, parameter in model.named_parameters():
+
+            if parameter.device.type != device.type:
+                raise RuntimeError(
+                    f"Parameter {name} is on "
+                    f"{parameter.device}, expected {device}"
+                )
+
+            if (
+                expected_index is not None
+                and parameter.device.index != expected_index
+            ):
+                raise RuntimeError(
+                    f"Parameter {name} is on an "
+                    f"incorrect device index"
+                )
+
+            if parameter.dtype != dtype:
+                raise RuntimeError(
+                    f"Parameter {name} has precision "
+                    f"{parameter.dtype}, expected {dtype}"
+                )

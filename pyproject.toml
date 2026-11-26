@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "accelerate>=1.16.0",
     "black>=26.10.1",
     "huggingface-hub>=2.4.0",
     "pytest>=9.2.0",
