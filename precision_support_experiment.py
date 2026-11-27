@@ -1,4 +1,3 @@
-
 import torch
 
 from custom_lllm_infereence_engine.engine.model.precision import (
@@ -15,12 +14,7 @@ def main():
         torch.device("cuda"),
     ]
 
-    print(
-        f"{'Precision':<20}"
-        f"{'CPU':>10}"
-        f"{'MPS':>10}"
-        f"{'CUDA':>10}"
-    )
+    print(f"{'Precision':<20}" f"{'CPU':>10}" f"{'MPS':>10}" f"{'CUDA':>10}")
 
     print("-" * 50)
 
@@ -35,9 +29,7 @@ def main():
                 precision,
             )
 
-            results.append(
-                "YES" if supported else "NO"
-            )
+            results.append("YES" if supported else "NO")
 
         print(
             f"{precision.value:<20}"

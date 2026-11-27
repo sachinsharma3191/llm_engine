@@ -119,42 +119,47 @@ class TestModuleConstants:
 class TestSynchronize:
 
     def test_cuda_delegates_with_the_device(self):
-        with patch("torch.cuda.synchronize") as mock_cuda, patch(
-            "torch.mps.synchronize"
-        ) as mock_mps:
+        with (
+            patch("torch.cuda.synchronize") as mock_cuda,
+            patch("torch.mps.synchronize") as mock_mps,
+        ):
             assert mod.synchronize(CUDA) is None
         mock_cuda.assert_called_once_with(CUDA)
         mock_mps.assert_not_called()
 
     def test_cuda_passes_an_indexed_device_through(self):
         device = torch.device("cuda:3")
-        with patch("torch.cuda.synchronize") as mock_cuda, patch(
-            "torch.mps.synchronize"
+        with (
+            patch("torch.cuda.synchronize") as mock_cuda,
+            patch("torch.mps.synchronize"),
         ):
             mod.synchronize(device)
         mock_cuda.assert_called_once_with(device)
 
     def test_mps_delegates_without_arguments(self):
-        with patch("torch.cuda.synchronize") as mock_cuda, patch(
-            "torch.mps.synchronize"
-        ) as mock_mps:
+        with (
+            patch("torch.cuda.synchronize") as mock_cuda,
+            patch("torch.mps.synchronize") as mock_mps,
+        ):
             assert mod.synchronize(MPS) is None
         mock_mps.assert_called_once_with()
         mock_cuda.assert_not_called()
 
     def test_cpu_is_a_noop(self):
-        with patch("torch.cuda.synchronize") as mock_cuda, patch(
-            "torch.mps.synchronize"
-        ) as mock_mps:
+        with (
+            patch("torch.cuda.synchronize") as mock_cuda,
+            patch("torch.mps.synchronize") as mock_mps,
+        ):
             assert mod.synchronize(CPU) is None
         mock_cuda.assert_not_called()
         mock_mps.assert_not_called()
 
     def test_unknown_device_is_a_silent_noop(self):
         """Unlike DeviceManager.synchronize, this one never raises."""
-        with patch("torch.cuda.synchronize") as mock_cuda, patch(
-            "torch.mps.synchronize"
-        ) as mock_mps:
+        with (
+            patch("torch.cuda.synchronize") as mock_cuda,
+            patch("torch.mps.synchronize") as mock_mps,
+        ):
             assert mod.synchronize(UNKNOWN_DEVICE) is None
         mock_cuda.assert_not_called()
         mock_mps.assert_not_called()
@@ -177,29 +182,33 @@ class TestGetDevices:
         ],
     )
     def test_device_list_per_host(self, mps, cuda, expected):
-        with patch("torch.backends.mps.is_available", return_value=mps), patch(
-            "torch.cuda.is_available", return_value=cuda
+        with (
+            patch("torch.backends.mps.is_available", return_value=mps),
+            patch("torch.cuda.is_available", return_value=cuda),
         ):
             devices = mod.get_devices()
         assert [d.type for d in devices] == expected
 
     def test_always_returns_torch_devices(self):
-        with patch("torch.backends.mps.is_available", return_value=True), patch(
-            "torch.cuda.is_available", return_value=True
+        with (
+            patch("torch.backends.mps.is_available", return_value=True),
+            patch("torch.cuda.is_available", return_value=True),
         ):
             devices = mod.get_devices()
         assert all(isinstance(d, torch.device) for d in devices)
 
     def test_mps_is_ordered_before_cuda(self):
-        with patch("torch.backends.mps.is_available", return_value=True), patch(
-            "torch.cuda.is_available", return_value=True
+        with (
+            patch("torch.backends.mps.is_available", return_value=True),
+            patch("torch.cuda.is_available", return_value=True),
         ):
             types = [d.type for d in mod.get_devices()]
         assert types.index("mps") < types.index("cuda")
 
     def test_returns_a_fresh_list_each_call(self):
-        with patch("torch.backends.mps.is_available", return_value=False), patch(
-            "torch.cuda.is_available", return_value=False
+        with (
+            patch("torch.backends.mps.is_available", return_value=False),
+            patch("torch.cuda.is_available", return_value=False),
         ):
             first = mod.get_devices()
             second = mod.get_devices()
@@ -527,9 +536,10 @@ class TestMain:
         monkeypatch.setattr(mod, "get_devices", lambda: [])
         monkeypatch.setattr(mod, "print_summary", MagicMock())
 
-        with patch("torch.manual_seed") as mock_seed, patch(
-            "torch.set_float32_matmul_precision"
-        ) as mock_precision:
+        with (
+            patch("torch.manual_seed") as mock_seed,
+            patch("torch.set_float32_matmul_precision") as mock_precision,
+        ):
             mod.main()
 
         mock_seed.assert_called_once_with(42)
@@ -620,8 +630,9 @@ class TestMain:
         monkeypatch.setattr(mod, "WARMUP_ITERATIONS", 1)
         monkeypatch.setattr(mod, "BENCHMARK_ITERATIONS", 2)
 
-        with patch("torch.backends.mps.is_available", return_value=False), patch(
-            "torch.cuda.is_available", return_value=False
+        with (
+            patch("torch.backends.mps.is_available", return_value=False),
+            patch("torch.cuda.is_available", return_value=False),
         ):
             mod.main()
 

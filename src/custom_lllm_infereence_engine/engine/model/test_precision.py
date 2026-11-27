@@ -12,7 +12,7 @@ every test.
 """
 
 from dataclasses import FrozenInstanceError, fields
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -105,9 +105,7 @@ DTYPELESS_PRECISIONS = [
     PrecisionType.NF4,
 ]
 
-NARROW_PRECISIONS = [
-    member for member, *_ in MEMBERS if member not in WIDE_PRECISIONS
-]
+NARROW_PRECISIONS = [member for member, *_ in MEMBERS if member not in WIDE_PRECISIONS]
 
 REAL_ONES = torch.ones
 
@@ -137,6 +135,7 @@ def zeros_instead(*args, **kwargs):
 # ---------------------------------------------------------------------------
 # PrecisionType - members
 # ---------------------------------------------------------------------------
+
 
 class TestPrecisionTypeMembers:
 
@@ -185,11 +184,10 @@ class TestPrecisionTypeMembers:
 # PrecisionType.dtype
 # ---------------------------------------------------------------------------
 
+
 class TestPrecisionTypeDtype:
 
-    @pytest.mark.parametrize(
-        "member, dtype", [(row[0], row[4]) for row in MEMBERS]
-    )
+    @pytest.mark.parametrize("member, dtype", [(row[0], row[4]) for row in MEMBERS])
     def test_resolves_to_the_torch_dtype(self, member, dtype):
         assert member.dtype is dtype
 
@@ -200,9 +198,7 @@ class TestPrecisionTypeDtype:
 
     def test_none_when_torch_lacks_the_named_dtype(self, monkeypatch):
         """getattr's default arm: a dtype_name torch does not export."""
-        monkeypatch.setattr(
-            PrecisionType.FP32, "dtype_name", "float_does_not_exist"
-        )
+        monkeypatch.setattr(PrecisionType.FP32, "dtype_name", "float_does_not_exist")
         assert PrecisionType.FP32.dtype is None
 
     def test_a_non_dtype_attribute_is_returned_unchecked(self, monkeypatch):
@@ -220,6 +216,7 @@ class TestPrecisionTypeDtype:
 # ---------------------------------------------------------------------------
 # PrecisionType - derived properties
 # ---------------------------------------------------------------------------
+
 
 class TestPrecisionTypeBytesPerParameter:
 
@@ -241,9 +238,7 @@ class TestPrecisionTypeBytesPerParameter:
 
 class TestRequiresQuantization:
 
-    @pytest.mark.parametrize(
-        "member, expected", [(row[0], row[5]) for row in MEMBERS]
-    )
+    @pytest.mark.parametrize("member, expected", [(row[0], row[5]) for row in MEMBERS])
     def test_table(self, member, expected):
         assert member.requires_quantization is expected
 
@@ -282,9 +277,7 @@ class TestRequiresQuantization:
 
 class TestRequiresSpecializedBackend:
 
-    @pytest.mark.parametrize(
-        "member, expected", [(row[0], row[6]) for row in MEMBERS]
-    )
+    @pytest.mark.parametrize("member, expected", [(row[0], row[6]) for row in MEMBERS])
     def test_table(self, member, expected):
         assert member.requires_specialized_backend is expected
 
@@ -302,6 +295,7 @@ class TestRequiresSpecializedBackend:
 # ---------------------------------------------------------------------------
 # PrecisionInfo
 # ---------------------------------------------------------------------------
+
 
 class TestPrecisionInfo:
 
@@ -375,6 +369,7 @@ class TestPrecisionInfo:
 # PrecisionManager.get_precision_info
 # ---------------------------------------------------------------------------
 
+
 class TestGetPrecisionInfo:
 
     @pytest.mark.parametrize("row", MEMBERS, ids=[row[1] for row in MEMBERS])
@@ -422,6 +417,7 @@ class TestGetPrecisionInfo:
 # PrecisionManager.get_dtype
 # ---------------------------------------------------------------------------
 
+
 class TestGetDtype:
 
     @pytest.mark.parametrize(
@@ -437,9 +433,7 @@ class TestGetDtype:
 
     @pytest.mark.parametrize("member", DTYPELESS_PRECISIONS)
     def test_dtypeless_precision_raises(self, member):
-        with pytest.raises(
-            ValueError, match="has no configured native PyTorch dtype"
-        ):
+        with pytest.raises(ValueError, match="has no configured native PyTorch dtype"):
             PrecisionManager.get_dtype(member)
 
     def test_error_message_names_the_precision(self):
@@ -453,15 +447,14 @@ class TestGetDtype:
 
     def test_a_dtype_name_torch_lacks_also_raises(self, monkeypatch):
         monkeypatch.setattr(PrecisionType.FP32, "dtype_name", "float_absent")
-        with pytest.raises(
-            ValueError, match="has no configured native PyTorch dtype"
-        ):
+        with pytest.raises(ValueError, match="has no configured native PyTorch dtype"):
             PrecisionManager.get_dtype(PrecisionType.FP32)
 
 
 # ---------------------------------------------------------------------------
 # PrecisionManager.normalize_device
 # ---------------------------------------------------------------------------
+
 
 class TestNormalizeDevice:
 
@@ -488,24 +481,27 @@ class TestNormalizeDevice:
             PrecisionManager.normalize_device(torch.device("mps", 1))
 
     def test_cuda_explicit_index_in_range(self):
-        with patch("torch.cuda.device_count", return_value=4), patch(
-            "torch.cuda.current_device"
-        ) as mock_current:
+        with (
+            patch("torch.cuda.device_count", return_value=4),
+            patch("torch.cuda.current_device") as mock_current,
+        ):
             normalized = PrecisionManager.normalize_device(torch.device("cuda", 2))
         assert normalized == torch.device("cuda", 2)
         mock_current.assert_not_called()
 
     def test_cuda_index_zero_is_not_treated_as_missing(self):
-        with patch("torch.cuda.device_count", return_value=1), patch(
-            "torch.cuda.current_device"
-        ) as mock_current:
+        with (
+            patch("torch.cuda.device_count", return_value=1),
+            patch("torch.cuda.current_device") as mock_current,
+        ):
             assert PrecisionManager.normalize_device(CUDA0) == torch.device("cuda", 0)
         mock_current.assert_not_called()
 
     def test_cuda_without_an_index_uses_current_device(self):
-        with patch("torch.cuda.device_count", return_value=4), patch(
-            "torch.cuda.current_device", return_value=3
-        ) as mock_current:
+        with (
+            patch("torch.cuda.device_count", return_value=4),
+            patch("torch.cuda.current_device", return_value=3) as mock_current,
+        ):
             normalized = PrecisionManager.normalize_device(CUDA)
         assert normalized == torch.device("cuda", 3)
         mock_current.assert_called_once_with()
@@ -521,8 +517,9 @@ class TestNormalizeDevice:
                 PrecisionManager.normalize_device(torch.device("cuda", 9))
 
     def test_cuda_negative_current_device_rejected(self):
-        with patch("torch.cuda.device_count", return_value=2), patch(
-            "torch.cuda.current_device", return_value=-1
+        with (
+            patch("torch.cuda.device_count", return_value=2),
+            patch("torch.cuda.current_device", return_value=-1),
         ):
             with pytest.raises(ValueError, match="Invalid CUDA device index: -1"):
                 PrecisionManager.normalize_device(CUDA)
@@ -544,8 +541,9 @@ class TestNormalizeDevice:
     def test_availability_is_not_consulted(self):
         """normalize_device only validates shape, never whether the hardware
         is actually present."""
-        with patch("torch.cuda.is_available", return_value=False), patch(
-            "torch.cuda.device_count", return_value=1
+        with (
+            patch("torch.cuda.is_available", return_value=False),
+            patch("torch.cuda.device_count", return_value=1),
         ):
             assert PrecisionManager.normalize_device(CUDA0) == torch.device("cuda", 0)
 
@@ -557,6 +555,7 @@ class TestNormalizeDevice:
 # ---------------------------------------------------------------------------
 # PrecisionManager.probe_precision
 # ---------------------------------------------------------------------------
+
 
 class TestProbePrecision:
 
@@ -602,14 +601,17 @@ class TestProbePrecision:
             assert PrecisionManager.probe_precision(CPU, PrecisionType.FP16) is False
 
     def test_rejects_a_device_type_mismatch(self):
-        with patch("torch.ones", side_effect=ones_ignoring("device")), patch.object(
-            mod.DeviceManager, "synchronize"
+        with (
+            patch("torch.ones", side_effect=ones_ignoring("device")),
+            patch.object(mod.DeviceManager, "synchronize"),
         ):
             assert PrecisionManager.probe_precision(MPS, PrecisionType.FP32) is False
 
     def test_rejects_a_device_index_mismatch(self):
         """A cpu:0 request yields a tensor whose device index is None."""
-        assert PrecisionManager.probe_precision(CPU_INDEXED, PrecisionType.FP32) is False
+        assert (
+            PrecisionManager.probe_precision(CPU_INDEXED, PrecisionType.FP32) is False
+        )
 
     def test_rejects_a_wrong_numerical_result(self):
         with patch("torch.ones", side_effect=zeros_instead):
@@ -664,6 +666,7 @@ class TestProbePrecision:
 # PrecisionManager.is_supported
 # ---------------------------------------------------------------------------
 
+
 class TestIsSupported:
 
     @pytest.mark.parametrize("member", WIDE_PRECISIONS)
@@ -686,9 +689,10 @@ class TestIsSupported:
         mock_probe.assert_not_called()
 
     def test_unavailable_hardware_is_refused_without_probing(self):
-        with patch.object(
-            mod.DeviceManager, "is_available", return_value=False
-        ), patch.object(PrecisionManager, "probe_precision") as mock_probe:
+        with (
+            patch.object(mod.DeviceManager, "is_available", return_value=False),
+            patch.object(PrecisionManager, "probe_precision") as mock_probe,
+        ):
             assert PrecisionManager.is_supported(CPU, PrecisionType.FP32) is False
         mock_probe.assert_not_called()
 
@@ -701,9 +705,11 @@ class TestIsSupported:
             assert PrecisionManager.is_supported(CUDA0, PrecisionType.FP32) is False
 
     def test_a_device_normalize_rejects_is_refused_without_probing(self):
-        with patch("torch.cuda.is_available", return_value=True), patch(
-            "torch.cuda.device_count", return_value=0
-        ), patch.object(PrecisionManager, "probe_precision") as mock_probe:
+        with (
+            patch("torch.cuda.is_available", return_value=True),
+            patch("torch.cuda.device_count", return_value=0),
+            patch.object(PrecisionManager, "probe_precision") as mock_probe,
+        ):
             assert PrecisionManager.is_supported(CUDA0, PrecisionType.FP32) is False
         mock_probe.assert_not_called()
 
@@ -735,17 +741,18 @@ class TestIsSupported:
         assert mock_probe.call_count == 1
 
     def test_cache_key_uses_the_normalized_device(self):
-        with patch("torch.cuda.is_available", return_value=True), patch(
-            "torch.cuda.device_count", return_value=1
-        ), patch("torch.cuda.current_device", return_value=0), patch.object(
-            PrecisionManager, "probe_precision", return_value=True
-        ) as mock_probe:
+        with (
+            patch("torch.cuda.is_available", return_value=True),
+            patch("torch.cuda.device_count", return_value=1),
+            patch("torch.cuda.current_device", return_value=0),
+            patch.object(
+                PrecisionManager, "probe_precision", return_value=True
+            ) as mock_probe,
+        ):
             assert PrecisionManager.is_supported(CUDA, PrecisionType.FP32) is True
             assert PrecisionManager.is_supported(CUDA0, PrecisionType.FP32) is True
         assert mock_probe.call_count == 1
-        assert list(PrecisionManager._support_cache) == [
-            ("cuda:0", PrecisionType.FP32)
-        ]
+        assert list(PrecisionManager._support_cache) == [("cuda:0", PrecisionType.FP32)]
 
     def test_precisions_are_cached_separately(self):
         with patch.object(
@@ -758,9 +765,7 @@ class TestIsSupported:
 
     def test_cache_is_keyed_on_the_device_string(self):
         PrecisionManager.is_supported(CPU, PrecisionType.FP32)
-        assert PrecisionManager._support_cache == {
-            ("cpu", PrecisionType.FP32): True
-        }
+        assert PrecisionManager._support_cache == {("cpu", PrecisionType.FP32): True}
 
     def test_a_cleared_cache_probes_again(self):
         with patch.object(
@@ -785,6 +790,7 @@ class TestIsSupported:
 # ---------------------------------------------------------------------------
 # PrecisionManager.select_precision
 # ---------------------------------------------------------------------------
+
 
 class TestSelectPrecision:
 
@@ -827,6 +833,7 @@ class TestSelectPrecision:
 # ---------------------------------------------------------------------------
 # PrecisionManager.estimate_weight_memory
 # ---------------------------------------------------------------------------
+
 
 class TestEstimateWeightMemory:
 
@@ -910,12 +917,15 @@ class TestEstimateWeightMemory:
 
     def test_does_not_require_a_native_dtype(self):
         """Sizing works for quantized formats torch cannot represent."""
-        assert PrecisionManager.estimate_weight_memory(1_000, PrecisionType.UINT4) == 500
+        assert (
+            PrecisionManager.estimate_weight_memory(1_000, PrecisionType.UINT4) == 500
+        )
 
 
 # ---------------------------------------------------------------------------
 # PrecisionManager.get_supported_precisions
 # ---------------------------------------------------------------------------
+
 
 class TestGetSupportedPrecisions:
 
@@ -957,6 +967,7 @@ class TestGetSupportedPrecisions:
 # ---------------------------------------------------------------------------
 # PrecisionManager.discover_dtypes
 # ---------------------------------------------------------------------------
+
 
 class TestDiscoverDtypes:
 
@@ -1000,6 +1011,7 @@ class TestDiscoverDtypes:
 # PrecisionManager.clear_cache
 # ---------------------------------------------------------------------------
 
+
 class TestClearCache:
 
     def test_empties_a_populated_cache(self):
@@ -1023,6 +1035,7 @@ class TestClearCache:
 # ---------------------------------------------------------------------------
 # End-to-end flows
 # ---------------------------------------------------------------------------
+
 
 class TestEndToEnd:
 
@@ -1070,8 +1083,9 @@ class TestEndToEnd:
         assert PrecisionManager._support_cache == populated
 
     def test_mps_flow_with_a_mocked_probe(self):
-        with patch("torch.backends.mps.is_available", return_value=True), patch.object(
-            PrecisionManager, "probe_precision", return_value=True
+        with (
+            patch("torch.backends.mps.is_available", return_value=True),
+            patch.object(PrecisionManager, "probe_precision", return_value=True),
         ):
             assert PrecisionManager.is_supported(MPS, PrecisionType.FP16) is True
             assert (
@@ -1081,10 +1095,11 @@ class TestEndToEnd:
         assert ("mps:0", PrecisionType.FP16) in PrecisionManager._support_cache
 
     def test_cuda_flow_with_a_mocked_probe(self):
-        with patch("torch.cuda.is_available", return_value=True), patch(
-            "torch.cuda.device_count", return_value=2
-        ), patch("torch.cuda.current_device", return_value=1), patch.object(
-            PrecisionManager, "probe_precision", return_value=True
+        with (
+            patch("torch.cuda.is_available", return_value=True),
+            patch("torch.cuda.device_count", return_value=2),
+            patch("torch.cuda.current_device", return_value=1),
+            patch.object(PrecisionManager, "probe_precision", return_value=True),
         ):
             assert PrecisionManager.is_supported(CUDA, PrecisionType.BF16) is True
         assert ("cuda:1", PrecisionType.BF16) in PrecisionManager._support_cache

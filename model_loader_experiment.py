@@ -1,4 +1,3 @@
-
 import torch
 
 from custom_lllm_infereence_engine.engine.model.loader import (
@@ -31,19 +30,11 @@ def main():
     print("Device:", loaded_model.device)
     print("Precision:", loaded_model.precision.value)
 
-    print(
-        f"Parameters: {loaded_model.parameter_count:,}"
-    )
+    print(f"Parameters: {loaded_model.parameter_count:,}")
 
-    print(
-        f"Weight memory: "
-        f"{loaded_model.weight_memory_bytes / 1024**2:.2f} MiB"
-    )
+    print(f"Weight memory: " f"{loaded_model.weight_memory_bytes / 1024**2:.2f} MiB")
 
-    print(
-        f"Loading time: "
-        f"{loaded_model.loading_time_seconds:.2f} seconds"
-    )
+    print(f"Loading time: " f"{loaded_model.loading_time_seconds:.2f} seconds")
 
     print("Layers:", loaded_model.config.num_hidden_layers)
     print("GQA:", loaded_model.config.is_gqa)
@@ -52,10 +43,7 @@ def main():
 
     print(
         "Gradients enabled:",
-        any(
-            p.requires_grad
-            for p in loaded_model.model.parameters()
-        ),
+        any(p.requires_grad for p in loaded_model.model.parameters()),
     )
 
     if device.type == "mps":

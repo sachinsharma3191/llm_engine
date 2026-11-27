@@ -1,4 +1,3 @@
-
 from dataclasses import dataclass
 from enum import Enum
 
@@ -11,31 +10,20 @@ from custom_lllm_infereence_engine.engine.model.device import (
 
 
 class PrecisionType(str, Enum):
-
     FP64 = ("fp64", 64, "float64")
     FP32 = ("fp32", 32, "float32")
     FP16 = ("fp16", 16, "float16")
     BF16 = ("bf16", 16, "bfloat16")
 
-    FP8_E4M3 = (
-        "fp8_e4m3", 8, "float8_e4m3fn"
-    )
+    FP8_E4M3 = ("fp8_e4m3", 8, "float8_e4m3fn")
 
-    FP8_E5M2 = (
-        "fp8_e5m2", 8, "float8_e5m2"
-    )
+    FP8_E5M2 = ("fp8_e5m2", 8, "float8_e5m2")
 
-    FP8_E4M3FNUZ = (
-        "fp8_e4m3fnuz", 8, "float8_e4m3fnuz"
-    )
+    FP8_E4M3FNUZ = ("fp8_e4m3fnuz", 8, "float8_e4m3fnuz")
 
-    FP8_E5M2FNUZ = (
-        "fp8_e5m2fnuz", 8, "float8_e5m2fnuz"
-    )
+    FP8_E5M2FNUZ = ("fp8_e5m2fnuz", 8, "float8_e5m2fnuz")
 
-    FP4_E2M1 = (
-        "fp4_e2m1", 4, "float4_e2m1fn_x2"
-    )
+    FP4_E2M1 = ("fp4_e2m1", 4, "float4_e2m1fn_x2")
 
     INT8 = ("int8", 8, "int8")
     INT4 = ("int4", 4, None)
@@ -51,7 +39,6 @@ class PrecisionType(str, Enum):
         bits: int,
         dtype_name: str | None,
     ):
-
         obj = str.__new__(cls, value)
 
         obj._value_ = value
@@ -62,7 +49,6 @@ class PrecisionType(str, Enum):
 
     @property
     def dtype(self) -> torch.dtype | None:
-
         if self.dtype_name is None:
             return None
 
@@ -74,26 +60,19 @@ class PrecisionType(str, Enum):
 
     @property
     def bytes_per_parameter(self) -> float:
-
         return self.bits / 8
 
     @property
     def requires_quantization(self) -> bool:
-
-        return (
-            self.value.startswith(("int", "uint", "nf"))
-            or self.bits == 4
-        )
+        return self.value.startswith(("int", "uint", "nf")) or self.bits == 4
 
     @property
     def requires_specialized_backend(self) -> bool:
-
         return self.bits <= 8
 
 
 @dataclass(frozen=True)
 class PrecisionInfo:
-
     precision_type: PrecisionType
     dtype: torch.dtype | None
 
@@ -104,14 +83,12 @@ class PrecisionInfo:
 
     @property
     def bytes_per_parameter(self) -> float:
-
         return self.bits / 8
 
     @staticmethod
     def get_bytes_per_parameter(
         dtype: torch.dtype,
     ) -> int:
-
         return torch.empty(
             (),
             dtype=dtype,
@@ -120,11 +97,8 @@ class PrecisionInfo:
 
 
 class PrecisionManager:
-
     # Cache results of hardware capability tests.
-    _support_cache: dict[
-        tuple[str, PrecisionType], bool
-    ] = {}
+    _support_cache: dict[tuple[str, PrecisionType], bool] = {}
 
     @staticmethod
     def get_precision_info(
@@ -137,12 +111,8 @@ class PrecisionManager:
             precision_type=precision,
             dtype=precision.dtype,
             bits=precision.bits,
-            requires_quantization=(
-                precision.requires_quantization
-            ),
-            requires_specialized_backend=(
-                precision.requires_specialized_backend
-            ),
+            requires_quantization=(precision.requires_quantization),
+            requires_specialized_backend=(precision.requires_specialized_backend),
         )
 
     @staticmethod
@@ -150,15 +120,11 @@ class PrecisionManager:
         precision: PrecisionType,
     ) -> torch.dtype:
 
-        info = PrecisionManager.get_precision_info(
-            precision
-        )
+        info = PrecisionManager.get_precision_info(precision)
 
         if info.dtype is None:
-
             raise ValueError(
-                f"{info.precision_type.value} "
-                "has no configured native PyTorch dtype"
+                f"{info.precision_type.value} " "has no configured native PyTorch dtype"
             )
 
         return info.dtype
@@ -177,30 +143,21 @@ class PrecisionManager:
             )
 
             if not 0 <= index < torch.cuda.device_count():
-
-                raise ValueError(
-                    f"Invalid CUDA device index: {index}"
-                )
+                raise ValueError(f"Invalid CUDA device index: {index}")
 
             return torch.device("cuda", index)
 
         if device.type == "mps":
 
             if device.index not in (None, 0):
-
-                raise ValueError(
-                    f"Invalid MPS device index: {device.index}"
-                )
+                raise ValueError(f"Invalid MPS device index: {device.index}")
 
             return torch.device("mps", 0)
 
         if device.type == "cpu":
-
             return torch.device("cpu")
 
-        raise ValueError(
-            f"Unsupported device: {device}"
-        )
+        raise ValueError(f"Unsupported device: {device}")
 
     @staticmethod
     def probe_precision(
@@ -246,16 +203,11 @@ class PrecisionManager:
                 if result.device.type != device.type:
                     return False
 
-                if (
-                    device.index is not None
-                    and result.device.index != device.index
-                ):
+                if device.index is not None and result.device.index != device.index:
                     return False
 
                 # Verify numerical correctness.
-                return bool(
-                    (result.float() == 16).all().item()
-                )
+                return bool((result.float() == 16).all().item())
 
         except torch.OutOfMemoryError:
 
@@ -294,9 +246,7 @@ class PrecisionManager:
 
         try:
 
-            device = PrecisionManager.normalize_device(
-                device
-            )
+            device = PrecisionManager.normalize_device(device)
 
         except ValueError:
 
@@ -308,19 +258,14 @@ class PrecisionManager:
         )
 
         if cache_key not in PrecisionManager._support_cache:
-
             supported = PrecisionManager.probe_precision(
                 device,
                 precision,
             )
 
-            PrecisionManager._support_cache[
-                cache_key
-            ] = supported
+            PrecisionManager._support_cache[cache_key] = supported
 
-        return PrecisionManager._support_cache[
-            cache_key
-        ]
+        return PrecisionManager._support_cache[cache_key]
 
     @staticmethod
     def select_precision(
@@ -328,15 +273,12 @@ class PrecisionManager:
         requested_precision: PrecisionType,
     ) -> PrecisionType:
 
-        requested_precision = PrecisionType(
-            requested_precision
-        )
+        requested_precision = PrecisionType(requested_precision)
 
         if not PrecisionManager.is_supported(
             device,
             requested_precision,
         ):
-
             raise ValueError(
                 f"Precision {requested_precision.value} "
                 f"is not supported by the current "
@@ -352,22 +294,14 @@ class PrecisionManager:
     ) -> int:
 
         if type(parameter_count) is not int:
-
-            raise ValueError(
-                "Parameter count must be an integer"
-            )
+            raise ValueError("Parameter count must be an integer")
 
         if parameter_count < 0:
-
-            raise ValueError(
-                "Parameter count cannot be negative"
-            )
+            raise ValueError("Parameter count cannot be negative")
 
         precision = PrecisionType(precision)
 
-        total_bits = (
-            parameter_count * precision.bits
-        )
+        total_bits = parameter_count * precision.bits
 
         return (total_bits + 7) // 8
 
@@ -395,7 +329,6 @@ class PrecisionManager:
             value = getattr(torch, name)
 
             if isinstance(value, torch.dtype):
-
                 discovered[name] = value
 
         return discovered

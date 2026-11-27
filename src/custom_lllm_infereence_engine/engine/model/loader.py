@@ -1,4 +1,3 @@
-
 from dataclasses import dataclass
 from time import perf_counter
 
@@ -9,11 +8,10 @@ from custom_lllm_infereence_engine.engine.model.config import (
     ModelConfig,
     ModelConfigLoader,
 )
-
 from custom_lllm_infereence_engine.engine.model.device import (
-    DeviceManager, DeviceType,
+    DeviceManager,
+    DeviceType,
 )
-
 from custom_lllm_infereence_engine.engine.model.precision import (
     PrecisionType,
     PrecisionManager,
@@ -81,9 +79,7 @@ class ModelLoader:
         # 7. Collect model statistics.
         parameter_count = ModelLoader.count_parameters(model)
 
-        weight_memory = ModelLoader.calculate_weight_memory(
-            model
-        )
+        weight_memory = ModelLoader.calculate_weight_memory(model)
 
         loading_time = perf_counter() - start
 
@@ -102,10 +98,7 @@ class ModelLoader:
         model: torch.nn.Module,
     ) -> int:
 
-        return sum(
-            parameter.numel()
-            for parameter in model.parameters()
-        )
+        return sum(parameter.numel() for parameter in model.parameters())
 
     @staticmethod
     def calculate_weight_memory(
@@ -137,7 +130,6 @@ class ModelLoader:
         if device.type == DeviceType.CUDA and expected_index is None:
             expected_index = torch.cuda.current_device()
 
-
         elif device.type == DeviceType.MPS and expected_index is None:
             expected_index = 0
 
@@ -145,17 +137,12 @@ class ModelLoader:
 
             if parameter.device.type != device.type:
                 raise RuntimeError(
-                    f"Parameter {name} is on "
-                    f"{parameter.device}, expected {device}"
+                    f"Parameter {name} is on " f"{parameter.device}, expected {device}"
                 )
 
-            if (
-                expected_index is not None
-                and parameter.device.index != expected_index
-            ):
+            if expected_index is not None and parameter.device.index != expected_index:
                 raise RuntimeError(
-                    f"Parameter {name} is on an "
-                    f"incorrect device index"
+                    f"Parameter {name} is on an " f"incorrect device index"
                 )
 
             if parameter.dtype != dtype:

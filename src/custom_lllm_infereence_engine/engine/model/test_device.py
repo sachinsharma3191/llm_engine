@@ -205,16 +205,18 @@ class TestIsAvailable:
         mock_mps.assert_called_once_with()
 
     def test_cpu_is_always_available(self):
-        with patch("torch.cuda.is_available", return_value=False) as mock_cuda, patch(
-            "torch.backends.mps.is_available", return_value=False
-        ) as mock_mps:
+        with (
+            patch("torch.cuda.is_available", return_value=False) as mock_cuda,
+            patch("torch.backends.mps.is_available", return_value=False) as mock_mps,
+        ):
             assert DeviceManager.is_available(DeviceType.CPU) is True
         mock_cuda.assert_not_called()
         mock_mps.assert_not_called()
 
     def test_cpu_does_not_depend_on_accelerators(self):
-        with patch("torch.cuda.is_available", return_value=True), patch(
-            "torch.backends.mps.is_available", return_value=True
+        with (
+            patch("torch.cuda.is_available", return_value=True),
+            patch("torch.backends.mps.is_available", return_value=True),
         ):
             assert DeviceManager.is_available(DeviceType.CPU) is True
 
@@ -231,8 +233,9 @@ class TestIsAvailable:
 
     @pytest.mark.parametrize("member", list(DeviceType))
     def test_never_returns_none_for_a_real_enum_member(self, member):
-        with patch("torch.cuda.is_available", return_value=False), patch(
-            "torch.backends.mps.is_available", return_value=False
+        with (
+            patch("torch.cuda.is_available", return_value=False),
+            patch("torch.backends.mps.is_available", return_value=False),
         ):
             assert DeviceManager.is_available(member) is not None
 
@@ -246,9 +249,12 @@ class TestGetDeviceInfo:
 
     def test_cuda_with_an_explicit_index(self):
         properties = fake_cuda_properties()
-        with patch(
-            "torch.cuda.get_device_properties", return_value=properties
-        ) as mock_props, patch("torch.cuda.current_device") as mock_current:
+        with (
+            patch(
+                "torch.cuda.get_device_properties", return_value=properties
+            ) as mock_props,
+            patch("torch.cuda.current_device") as mock_current,
+        ):
             info = DeviceManager.get_device_info(torch.device("cuda:1"))
 
         assert info == DeviceInfo(
@@ -261,9 +267,12 @@ class TestGetDeviceInfo:
         mock_current.assert_not_called()
 
     def test_cuda_index_zero_is_not_treated_as_missing(self):
-        with patch(
-            "torch.cuda.get_device_properties", return_value=fake_cuda_properties()
-        ) as mock_props, patch("torch.cuda.current_device") as mock_current:
+        with (
+            patch(
+                "torch.cuda.get_device_properties", return_value=fake_cuda_properties()
+            ) as mock_props,
+            patch("torch.cuda.current_device") as mock_current,
+        ):
             info = DeviceManager.get_device_info(torch.device("cuda:0"))
 
         assert info.device_index == 0
@@ -271,11 +280,12 @@ class TestGetDeviceInfo:
         mock_current.assert_not_called()
 
     def test_cuda_without_an_index_falls_back_to_current_device(self):
-        with patch(
-            "torch.cuda.get_device_properties", return_value=fake_cuda_properties()
-        ) as mock_props, patch(
-            "torch.cuda.current_device", return_value=3
-        ) as mock_current:
+        with (
+            patch(
+                "torch.cuda.get_device_properties", return_value=fake_cuda_properties()
+            ) as mock_props,
+            patch("torch.cuda.current_device", return_value=3) as mock_current,
+        ):
             info = DeviceManager.get_device_info(torch.device("cuda"))
 
         assert info.device_index == 3
@@ -284,8 +294,9 @@ class TestGetDeviceInfo:
 
     def test_cuda_reads_name_and_memory_from_properties(self):
         properties = fake_cuda_properties(name="Tesla T4", total_memory=16_106_127_360)
-        with patch("torch.cuda.get_device_properties", return_value=properties), patch(
-            "torch.cuda.current_device", return_value=0
+        with (
+            patch("torch.cuda.get_device_properties", return_value=properties),
+            patch("torch.cuda.current_device", return_value=0),
         ):
             info = DeviceManager.get_device_info(torch.device("cuda"))
 
@@ -324,9 +335,10 @@ class TestGetDeviceInfo:
         assert "meta" in str(exc.value)
 
     def test_accelerator_lookups_are_not_touched_for_cpu(self):
-        with patch("torch.cuda.get_device_properties") as mock_props, patch(
-            "torch.cuda.current_device"
-        ) as mock_current:
+        with (
+            patch("torch.cuda.get_device_properties") as mock_props,
+            patch("torch.cuda.current_device") as mock_current,
+        ):
             DeviceManager.get_device_info(torch.device("cpu"))
         mock_props.assert_not_called()
         mock_current.assert_not_called()
@@ -347,33 +359,37 @@ class TestSynchronize:
 
     def test_cuda_delegates_with_the_device(self):
         device = torch.device("cuda:1")
-        with patch("torch.cuda.synchronize") as mock_cuda, patch(
-            "torch.mps.synchronize"
-        ) as mock_mps:
+        with (
+            patch("torch.cuda.synchronize") as mock_cuda,
+            patch("torch.mps.synchronize") as mock_mps,
+        ):
             assert DeviceManager.synchronize(device) is None
         mock_cuda.assert_called_once_with(device)
         mock_mps.assert_not_called()
 
     def test_mps_delegates_without_arguments(self):
-        with patch("torch.cuda.synchronize") as mock_cuda, patch(
-            "torch.mps.synchronize"
-        ) as mock_mps:
+        with (
+            patch("torch.cuda.synchronize") as mock_cuda,
+            patch("torch.mps.synchronize") as mock_mps,
+        ):
             assert DeviceManager.synchronize(torch.device("mps")) is None
         mock_mps.assert_called_once_with()
         mock_cuda.assert_not_called()
 
     def test_cpu_is_a_noop(self):
-        with patch("torch.cuda.synchronize") as mock_cuda, patch(
-            "torch.mps.synchronize"
-        ) as mock_mps:
+        with (
+            patch("torch.cuda.synchronize") as mock_cuda,
+            patch("torch.mps.synchronize") as mock_mps,
+        ):
             assert DeviceManager.synchronize(torch.device("cpu")) is None
         mock_cuda.assert_not_called()
         mock_mps.assert_not_called()
 
     def test_unsupported_device_raises(self):
-        with patch("torch.cuda.synchronize") as mock_cuda, patch(
-            "torch.mps.synchronize"
-        ) as mock_mps:
+        with (
+            patch("torch.cuda.synchronize") as mock_cuda,
+            patch("torch.mps.synchronize") as mock_mps,
+        ):
             with pytest.raises(ValueError, match="Unsupported device"):
                 DeviceManager.synchronize(UNSUPPORTED_DEVICE)
         mock_cuda.assert_not_called()
@@ -429,9 +445,12 @@ class TestEndToEnd:
     def test_cuda_host(self, mock_mps, mock_cuda):
         device = DeviceManager.detect_device()
 
-        with patch(
-            "torch.cuda.get_device_properties", return_value=fake_cuda_properties()
-        ), patch("torch.cuda.current_device", return_value=0):
+        with (
+            patch(
+                "torch.cuda.get_device_properties", return_value=fake_cuda_properties()
+            ),
+            patch("torch.cuda.current_device", return_value=0),
+        ):
             info = DeviceManager.get_device_info(device)
 
         assert info.device_type is DeviceType.CUDA
@@ -444,20 +463,28 @@ class TestEndToEnd:
 
     @pytest.mark.parametrize("member", list(DeviceType))
     def test_every_enum_member_round_trips_through_get_device_info(self, member):
-        with patch(
-            "torch.cuda.get_device_properties", return_value=fake_cuda_properties()
-        ), patch("torch.cuda.current_device", return_value=0):
+        with (
+            patch(
+                "torch.cuda.get_device_properties", return_value=fake_cuda_properties()
+            ),
+            patch("torch.cuda.current_device", return_value=0),
+        ):
             info = DeviceManager.get_device_info(torch.device(member.value))
         assert info.device_type is member
 
     def test_detected_device_is_always_one_the_manager_can_describe(self):
         for cuda, mps in [(True, True), (True, False), (False, True), (False, False)]:
-            with patch("torch.cuda.is_available", return_value=cuda), patch(
-                "torch.backends.mps.is_available", return_value=mps
+            with (
+                patch("torch.cuda.is_available", return_value=cuda),
+                patch("torch.backends.mps.is_available", return_value=mps),
             ):
                 device = DeviceManager.detect_device()
-            with patch(
-                "torch.cuda.get_device_properties", return_value=fake_cuda_properties()
-            ), patch("torch.cuda.current_device", return_value=0):
+            with (
+                patch(
+                    "torch.cuda.get_device_properties",
+                    return_value=fake_cuda_properties(),
+                ),
+                patch("torch.cuda.current_device", return_value=0),
+            ):
                 info = DeviceManager.get_device_info(device)
             assert info.device_type.value == device.type

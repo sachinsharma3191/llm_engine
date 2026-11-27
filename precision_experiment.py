@@ -1,4 +1,3 @@
-
 from time import perf_counter
 
 import torch
@@ -7,7 +6,6 @@ from custom_lllm_infereence_engine.engine.model.precision import (
     PrecisionType,
     PrecisionManager,
 )
-
 
 PARAMETER_COUNT = 494_032_768
 
@@ -61,10 +59,7 @@ def main():
             f"{memory / 1024**2:>15.2f}"
         )
 
-    print(
-        f"\nDetection time: "
-        f"{perf_counter() - start:.6f} seconds"
-    )
+    print(f"\nDetection time: " f"{perf_counter() - start:.6f} seconds")
 
     print("\n--- Cache Performance ---")
 
@@ -79,16 +74,11 @@ def main():
                 precision,
             )
 
-    print(
-        f"Cached detection time: "
-        f"{perf_counter() - start:.6f} seconds"
-    )
+    print(f"Cached detection time: " f"{perf_counter() - start:.6f} seconds")
 
     print("\n--- Supported MPS Precisions ---")
 
-    for precision in PrecisionManager.get_supported_precisions(
-        torch.device("mps")
-    ):
+    for precision in PrecisionManager.get_supported_precisions(torch.device("mps")):
 
         print(precision.value)
 
