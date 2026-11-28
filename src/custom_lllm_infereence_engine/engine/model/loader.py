@@ -12,6 +12,11 @@ from custom_lllm_infereence_engine.engine.model.device import (
     DeviceManager,
     DeviceType,
 )
+from custom_lllm_infereence_engine.engine.quantization.manager import (
+    ModuleReport,
+    QuantizationManager,
+)
+
 from custom_lllm_infereence_engine.engine.model.precision import (
     PrecisionType,
     PrecisionManager,
@@ -30,6 +35,11 @@ class LoadedModel:
     weight_memory_bytes: int
     loading_time_seconds: float
 
+    # Present only when a quantization policy was supplied. Read its
+    # stores_compressed_weights flag before describing the model as
+    # compressed: the write-back path simulates accuracy and saves no memory.
+    quantization: ModuleReport | None = None
+
 
 class ModelLoader:
 
@@ -38,7 +48,14 @@ class ModelLoader:
         model_id: str,
         device: torch.device,
         precision: PrecisionType,
+        quantization: QuantizationManager | None = None,
     ) -> LoadedModel:
+        """Load a model at a precision, optionally applying a quantization policy.
+
+        ``quantization`` is independent of ``precision``: the weights are read
+        in ``precision``'s dtype, then the policy is applied to the matrices.
+        Omitting it leaves the load behaviour exactly as it was.
+        """
 
         start = perf_counter()
 
@@ -76,7 +93,19 @@ class ModelLoader:
         # 6. Wait for device operations to finish.
         DeviceManager.synchronize(device)
 
-        # 7. Collect model statistics.
+        # 7. Apply the quantization policy, if one was requested.
+        quantization_report = None
+
+        if quantization is not None:
+
+            quantization_report = quantization.quantize_module(
+                model,
+                write_back=True,
+            )
+
+            DeviceManager.synchronize(device)
+
+        # 8. Collect model statistics.
         parameter_count = ModelLoader.count_parameters(model)
 
         weight_memory = ModelLoader.calculate_weight_memory(model)
@@ -91,6 +120,7 @@ class ModelLoader:
             parameter_count=parameter_count,
             weight_memory_bytes=weight_memory,
             loading_time_seconds=loading_time,
+            quantization=quantization_report,
         )
 
     @staticmethod

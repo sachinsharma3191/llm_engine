@@ -5,6 +5,37 @@ from dataclasses import dataclass
 from huggingface_hub import hf_hub_download
 
 
+# bool is a subclass of int, so `isinstance(True, int)` is True and
+# `math.isfinite(True)` is 1.0. A config that says `"rope_theta": true` is
+# malformed, not a request for a base of 1.0, so bool is excluded explicitly.
+ROPE_THETA_TYPES = (int, float)
+
+
+def _validate_rope_theta(value) -> None:
+    """Accept a finite positive real number, or None for "not configured".
+
+    Everything else raises ValueError, including the cases that used to
+    escape as a TypeError from ``math.isfinite`` (a string) or pass silently
+    as a number (a bool). One exception type, because a caller validating a
+    configuration file should not have to catch two.
+    """
+
+    if value is None:
+        return
+
+    if isinstance(value, bool) or not isinstance(value, ROPE_THETA_TYPES):
+        raise ValueError(
+            "RoPE theta must be a finite positive number, not "
+            f"{type(value).__name__}"
+        )
+
+    if not math.isfinite(value):
+        raise ValueError("RoPE theta must be finite and positive")
+
+    if value <= 0:
+        raise ValueError("RoPE theta must be finite and positive")
+
+
 @dataclass(frozen=True)
 class ModelConfig:
     model_id: str
@@ -55,9 +86,31 @@ class ModelConfig:
         if self.num_attention_heads % self.num_key_value_heads != 0:
             raise ValueError("Attention heads must be divisible by KV heads")
 
-        if self.rope_theta is not None:
-            if not math.isfinite(self.rope_theta) or self.rope_theta <= 0:
-                raise ValueError("RoPE theta must be finite and positive")
+        _validate_rope_theta(self.rope_theta)
+
+    @property
+    def rope_theta_value(self) -> float:
+        """The RoPE base as a number, for a caller that needs one.
+
+        ``rope_theta`` itself is optional because the key is optional in a
+        HuggingFace config, and None there means "this config declares no
+        base", which is a legitimate state for a loaded config to be in.
+        That is not a legitimate state to *compute* with, so the code that
+        needs a number asks for it here and gets a ValueError rather than a
+        None that fails further away from its cause.
+        """
+
+        if self.rope_theta is None:
+            raise ValueError(
+                f"{self.model_id} declares no rope_theta, so there is no "
+                "RoPE base to use"
+            )
+
+        return float(self.rope_theta)
+
+    @property
+    def has_rope_theta(self) -> bool:
+        return self.rope_theta is not None
 
     @property
     def gqa_group_size(self) -> int:

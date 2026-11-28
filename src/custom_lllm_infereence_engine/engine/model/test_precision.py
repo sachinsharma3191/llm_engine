@@ -84,6 +84,8 @@ MEMBERS = [
         True,
         True,
     ),
+    (PrecisionType.INT16, "int16", 16, "int16", torch.int16, True, False),
+    (PrecisionType.INT32, "int32", 32, "int32", torch.int32, True, False),
     (PrecisionType.INT8, "int8", 8, "int8", torch.int8, True, True),
     (PrecisionType.INT4, "int4", 4, None, None, True, True),
     (PrecisionType.UINT8, "uint8", 8, "uint8", torch.uint8, True, True),
@@ -91,12 +93,35 @@ MEMBERS = [
     (PrecisionType.NF4, "nf4", 4, None, None, True, True),
 ]
 
-# The only precisions is_supported() can ever accept: a native dtype and > 8 bits.
+# Precisions with a native dtype wider than 8 bits. Being storable and
+# computable is not the same as being runnable: the two integer members of
+# this list are refused as execution precisions, which is what
+# EXECUTION_PRECISIONS below is for.
 WIDE_PRECISIONS = [
     PrecisionType.FP64,
     PrecisionType.FP32,
     PrecisionType.FP16,
     PrecisionType.BF16,
+    PrecisionType.INT16,
+    PrecisionType.INT32,
+]
+
+# The only precisions is_supported() / supports_model_execution() accept: a
+# native dtype, wider than 8 bits, and not a quantized format. An integer
+# weight is a code that means nothing without the scale stored beside it, so
+# int16 and int32 are reachable through the Quantization Manager rather than
+# as a precision a model runs in.
+EXECUTION_PRECISIONS = [
+    PrecisionType.FP64,
+    PrecisionType.FP32,
+    PrecisionType.FP16,
+    PrecisionType.BF16,
+]
+
+# Wide, natively supported, and still refused for execution.
+INTEGER_STORAGE_PRECISIONS = [
+    PrecisionType.INT16,
+    PrecisionType.INT32,
 ]
 
 DTYPELESS_PRECISIONS = [
@@ -106,6 +131,11 @@ DTYPELESS_PRECISIONS = [
 ]
 
 NARROW_PRECISIONS = [member for member, *_ in MEMBERS if member not in WIDE_PRECISIONS]
+
+# Everything the loader refuses: the narrow formats plus the wide integers.
+NON_EXECUTION_PRECISIONS = [
+    member for member, *_ in MEMBERS if member not in EXECUTION_PRECISIONS
+]
 
 REAL_ONES = torch.ones
 
@@ -306,10 +336,12 @@ class TestPrecisionInfo:
             "bits",
             "requires_quantization",
             "requires_specialized_backend",
+            "supports_direct_model_execution",
         ]
         info = PrecisionInfo(PrecisionType.FP32, torch.float32, 32)
         assert info.requires_quantization is False
         assert info.requires_specialized_backend is False
+        assert info.supports_direct_model_execution is False
 
     def test_first_three_fields_are_required(self):
         with pytest.raises(TypeError):
@@ -382,6 +414,7 @@ class TestGetPrecisionInfo:
             bits=bits,
             requires_quantization=quantized,
             requires_specialized_backend=specialized,
+            supports_direct_model_execution=member in EXECUTION_PRECISIONS,
         )
 
     @pytest.mark.parametrize("value", ["fp32", "bf16", "int4"])
@@ -669,13 +702,34 @@ class TestProbePrecision:
 
 class TestIsSupported:
 
-    @pytest.mark.parametrize("member", WIDE_PRECISIONS)
-    def test_wide_native_precisions_are_supported_on_cpu(self, member):
+    @pytest.mark.parametrize("member", EXECUTION_PRECISIONS)
+    def test_the_wide_float_precisions_are_supported_on_cpu(self, member):
         assert PrecisionManager.is_supported(CPU, member) is True
 
     @pytest.mark.parametrize("member", NARROW_PRECISIONS)
     def test_narrow_precisions_are_refused(self, member):
         assert PrecisionManager.is_supported(CPU, member) is False
+
+    @pytest.mark.parametrize("member", INTEGER_STORAGE_PRECISIONS)
+    def test_wide_integer_precisions_are_refused_for_execution(self, member):
+        """int16 and int32 convert and compute here, and still are not
+        execution precisions: an integer weight is a code, and the scale
+        that gives it meaning lives with the Quantization Manager."""
+        assert PrecisionManager.is_supported(CPU, member) is False
+        assert PrecisionManager.supports_model_execution(CPU, member) is False
+
+    @pytest.mark.parametrize("member", INTEGER_STORAGE_PRECISIONS)
+    def test_integer_storage_and_arithmetic_are_still_reported(self, member):
+        """Refusing execution withdraws no backend capability."""
+        assert PrecisionManager.supports_storage(CPU, member) is True
+        assert PrecisionManager.supports_conversion(CPU, member) is True
+        assert PrecisionManager.supports_computation(CPU, member) is True
+
+    @pytest.mark.parametrize("member", INTEGER_STORAGE_PRECISIONS)
+    def test_the_refusal_names_quantization_as_the_route(self, member):
+        reason = PrecisionManager.model_execution_rejection(CPU, member)
+        assert reason is not None
+        assert "Quantization Manager" in reason
 
     @pytest.mark.parametrize("member", DTYPELESS_PRECISIONS)
     def test_dtypeless_precisions_are_refused_without_probing(self, member):
@@ -794,9 +848,16 @@ class TestIsSupported:
 
 class TestSelectPrecision:
 
-    @pytest.mark.parametrize("member", WIDE_PRECISIONS)
+    @pytest.mark.parametrize("member", EXECUTION_PRECISIONS)
     def test_returns_a_supported_precision(self, member):
         assert PrecisionManager.select_precision(CPU, member) is member
+
+    @pytest.mark.parametrize("member", INTEGER_STORAGE_PRECISIONS)
+    def test_a_wide_integer_precision_is_rejected_with_a_reason(self, member):
+        with pytest.raises(ValueError) as exc:
+            PrecisionManager.select_precision(CPU, member)
+        assert "is not supported by the current" in str(exc.value)
+        assert "Quantization Manager" in str(exc.value)
 
     def test_coerces_a_raw_string_to_the_enum(self):
         selected = PrecisionManager.select_precision(CPU, "bf16")
@@ -929,8 +990,15 @@ class TestEstimateWeightMemory:
 
 class TestGetSupportedPrecisions:
 
-    def test_cpu_supports_the_wide_native_formats(self):
-        assert PrecisionManager.get_supported_precisions(CPU) == WIDE_PRECISIONS
+    def test_cpu_supports_the_wide_float_formats(self):
+        assert PrecisionManager.get_supported_precisions(CPU) == (
+            EXECUTION_PRECISIONS
+        )
+
+    def test_the_listing_excludes_the_wide_integer_formats(self):
+        listed = PrecisionManager.get_supported_precisions(CPU)
+        for member in INTEGER_STORAGE_PRECISIONS:
+            assert member not in listed
 
     def test_result_follows_enum_declaration_order(self):
         with patch.object(PrecisionManager, "is_supported", return_value=True):
@@ -1103,3 +1171,269 @@ class TestEndToEnd:
         ):
             assert PrecisionManager.is_supported(CUDA, PrecisionType.BF16) is True
         assert ("cuda:1", PrecisionType.BF16) in PrecisionManager._support_cache
+
+
+# ---------------------------------------------------------------------------
+# The explicit capability queries
+# ---------------------------------------------------------------------------
+
+
+class TestIsFloatingPoint:
+
+    @pytest.mark.parametrize(
+        "member",
+        [
+            PrecisionType.FP64,
+            PrecisionType.FP32,
+            PrecisionType.FP16,
+            PrecisionType.BF16,
+            PrecisionType.FP8_E4M3,
+            PrecisionType.FP8_E5M2,
+            PrecisionType.FP8_E4M3FNUZ,
+            PrecisionType.FP8_E5M2FNUZ,
+            PrecisionType.FP4_E2M1,
+        ],
+        ids=lambda member: member.value,
+    )
+    def test_the_float_formats(self, member):
+        assert member.is_floating_point is True
+
+    @pytest.mark.parametrize(
+        "member",
+        [
+            PrecisionType.INT16,
+            PrecisionType.INT32,
+            PrecisionType.INT8,
+            PrecisionType.INT4,
+            PrecisionType.UINT8,
+            PrecisionType.UINT4,
+        ],
+        ids=lambda member: member.value,
+    )
+    def test_the_integer_formats(self, member):
+        assert member.is_floating_point is False
+
+    def test_nf4_is_a_codebook_not_a_float_layout(self):
+        """NF4's codes index a table of quantiles; they have no exponent."""
+        assert PrecisionType.NF4.is_floating_point is False
+
+
+class TestSupportsStorage:
+
+    @pytest.mark.parametrize(
+        "member",
+        [PrecisionType.INT4, PrecisionType.UINT4, PrecisionType.NF4],
+        ids=lambda member: member.value,
+    )
+    def test_a_precision_without_a_dtype_cannot_be_stored(self, member):
+        assert PrecisionManager.supports_storage(CPU, member) is False
+
+    def test_unavailable_hardware_cannot_store(self):
+        with patch.object(mod.DeviceManager, "is_available", return_value=False):
+            assert (
+                PrecisionManager.supports_storage(CPU, PrecisionType.FP32)
+                is False
+            )
+
+    def test_an_allocation_failure_reports_unsupported(self, monkeypatch):
+        def explode(*args, **kwargs):
+            raise RuntimeError("no kernel for this dtype")
+
+        monkeypatch.setattr(mod.torch, "zeros", explode)
+
+        assert (
+            PrecisionManager.supports_storage(CPU, PrecisionType.FP32) is False
+        )
+
+    def test_float64_cannot_be_stored_on_mps(self):
+        if not torch.backends.mps.is_available():
+            return
+
+        assert (
+            PrecisionManager.supports_storage(MPS, PrecisionType.FP64) is False
+        )
+
+
+class TestSupportsConversion:
+
+    def test_the_wide_floats_convert_on_cpu(self):
+        for member in EXECUTION_PRECISIONS:
+            assert PrecisionManager.supports_conversion(CPU, member) is True
+
+    def test_a_precision_without_a_dtype_does_not_convert(self):
+        assert (
+            PrecisionManager.supports_conversion(CPU, PrecisionType.NF4)
+            is False
+        )
+
+    def test_unavailable_hardware_does_not_convert(self):
+        with patch.object(mod.DeviceManager, "is_available", return_value=False):
+            assert (
+                PrecisionManager.supports_conversion(CPU, PrecisionType.FP32)
+                is False
+            )
+
+    def test_a_conversion_failure_reports_unsupported(self, monkeypatch):
+        def explode(*args, **kwargs):
+            raise TypeError("cannot convert")
+
+        monkeypatch.setattr(mod.torch, "zeros", explode)
+
+        assert (
+            PrecisionManager.supports_conversion(CPU, PrecisionType.FP32)
+            is False
+        )
+
+    def test_fp4_has_no_native_conversion_anywhere(self):
+        """The format the package encodes in software; torch ships no kernel."""
+        assert (
+            PrecisionManager.supports_conversion(CPU, PrecisionType.FP4_E2M1)
+            is False
+        )
+
+
+class TestSupportsComputation:
+
+    def test_the_wide_floats_compute_on_cpu(self):
+        for member in EXECUTION_PRECISIONS:
+            assert PrecisionManager.supports_computation(CPU, member) is True
+
+    @pytest.mark.parametrize(
+        "member", INTEGER_STORAGE_PRECISIONS, ids=lambda member: member.value
+    )
+    def test_integer_arithmetic_is_still_reported(self, member):
+        assert PrecisionManager.supports_computation(CPU, member) is True
+
+    def test_a_precision_without_a_dtype_does_not_compute(self):
+        assert (
+            PrecisionManager.supports_computation(CPU, PrecisionType.INT4)
+            is False
+        )
+
+    def test_unavailable_hardware_does_not_compute(self):
+        with patch.object(mod.DeviceManager, "is_available", return_value=False):
+            assert (
+                PrecisionManager.supports_computation(CPU, PrecisionType.FP32)
+                is False
+            )
+
+    def test_an_unnormalizable_device_does_not_compute(self):
+        """A CUDA index that does not exist is refused, not probed."""
+        with patch.object(mod.DeviceManager, "is_available", return_value=True):
+            with patch.object(
+                PrecisionManager,
+                "normalize_device",
+                side_effect=ValueError("Invalid CUDA device index: 9"),
+            ):
+                assert (
+                    PrecisionManager.supports_computation(
+                        CPU, PrecisionType.FP32
+                    )
+                    is False
+                )
+
+    def test_the_result_is_cached(self):
+        PrecisionManager.clear_cache()
+
+        with patch.object(
+            PrecisionManager, "probe_precision", return_value=True
+        ) as probe:
+            PrecisionManager.supports_computation(CPU, PrecisionType.FP32)
+            PrecisionManager.supports_computation(CPU, PrecisionType.FP32)
+
+        assert probe.call_count == 1
+
+
+class TestQuantizedExecutionAndAcceleration:
+
+    @pytest.mark.parametrize("member", list(PrecisionType), ids=lambda m: m.value)
+    def test_no_precision_can_be_executed_quantized(self, member):
+        """By construction: the engine reconstructs weights to run them."""
+        assert (
+            PrecisionManager.supports_quantized_model_execution(CPU, member)
+            is False
+        )
+
+    @pytest.mark.parametrize("member", list(PrecisionType), ids=lambda m: m.value)
+    def test_native_acceleration_is_never_claimed(self, member):
+        assert PrecisionManager.native_acceleration(CPU, member) is None
+
+    def test_both_coerce_a_raw_string(self):
+        assert (
+            PrecisionManager.supports_quantized_model_execution(CPU, "fp32")
+            is False
+        )
+        assert PrecisionManager.native_acceleration(CPU, "fp32") is None
+
+    def test_both_refuse_an_unknown_precision(self):
+        with pytest.raises(ValueError):
+            PrecisionManager.supports_quantized_model_execution(CPU, "fp128")
+
+        with pytest.raises(ValueError):
+            PrecisionManager.native_acceleration(CPU, "fp128")
+
+
+class TestModelExecutionRejection:
+
+    def test_an_accepted_precision_has_no_reason(self):
+        assert (
+            PrecisionManager.model_execution_rejection(CPU, PrecisionType.FP32)
+            is None
+        )
+
+    def test_unavailable_hardware_is_named(self):
+        with patch.object(mod.DeviceManager, "is_available", return_value=False):
+            reason = PrecisionManager.model_execution_rejection(
+                CPU, PrecisionType.FP32
+            )
+
+        assert reason == "the cpu backend is not available"
+
+    def test_a_dtypeless_precision_is_named(self):
+        reason = PrecisionManager.model_execution_rejection(
+            CPU, PrecisionType.NF4
+        )
+
+        assert "no native PyTorch dtype" in reason
+
+    def test_a_specialized_backend_is_named(self):
+        reason = PrecisionManager.model_execution_rejection(
+            CPU, PrecisionType.FP8_E4M3
+        )
+
+        assert "specialized execution backend" in reason
+
+    def test_an_unnormalizable_device_is_reported(self):
+        with patch.object(
+            PrecisionManager,
+            "normalize_device",
+            side_effect=ValueError("Invalid CUDA device index: 9"),
+        ):
+            reason = PrecisionManager.model_execution_rejection(
+                CPU, PrecisionType.FP32
+            )
+
+        assert reason == "Invalid CUDA device index: 9"
+
+    def test_a_failing_computation_probe_is_reported(self):
+        with patch.object(
+            PrecisionManager, "supports_computation", return_value=False
+        ):
+            reason = PrecisionManager.model_execution_rejection(
+                CPU, PrecisionType.FP32
+            )
+
+        assert reason == "the cpu backend cannot compute in fp32"
+
+    def test_the_reasons_are_distinct_per_cause(self):
+        """Each refusal says which of the several rules applied."""
+        reasons = {
+            PrecisionManager.model_execution_rejection(CPU, member)
+            for member in (
+                PrecisionType.NF4,
+                PrecisionType.INT32,
+                PrecisionType.FP8_E4M3,
+            )
+        }
+
+        assert len(reasons) == 3

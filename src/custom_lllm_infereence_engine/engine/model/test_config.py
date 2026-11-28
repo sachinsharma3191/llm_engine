@@ -290,11 +290,99 @@ class TestModelConfigRopeThetaValidation:
         with pytest.raises(ValueError, match="RoPE theta must be finite and positive"):
             make_config(rope_theta=value)
 
-    def test_a_non_numeric_value_is_not_validated_gracefully(self):
-        """Documents a gap: rope_theta is never type-checked, so a string
-        reaches math.isfinite() and raises TypeError, not ValueError."""
-        with pytest.raises(TypeError):
+    @pytest.mark.parametrize(
+        "value",
+        ["10000", "", b"10000", [10000.0], (10000.0,), {"theta": 1}, object()],
+        ids=["str", "empty_str", "bytes", "list", "tuple", "dict", "object"],
+    )
+    def test_a_non_numeric_value_raises_value_error(self, value):
+        """It used to reach math.isfinite() and escape as a TypeError.
+
+        A configuration file is validated by catching one exception type,
+        so a malformed value must not pick a different one depending on
+        which malformation it is.
+        """
+        with pytest.raises(ValueError, match="must be a finite positive number"):
+            make_config(rope_theta=value)
+
+    @pytest.mark.parametrize("value", [True, False], ids=["true", "false"])
+    def test_a_bool_is_rejected(self, value):
+        """bool subclasses int, so `"rope_theta": true` used to be accepted
+        as a base of 1.0 rather than reported as malformed."""
+        with pytest.raises(ValueError, match="not bool"):
+            make_config(rope_theta=value)
+
+    def test_the_message_names_the_offending_type(self):
+        with pytest.raises(ValueError) as exc:
             make_config(rope_theta="10000")
+        assert "str" in str(exc.value)
+
+    @pytest.mark.parametrize(
+        "value",
+        [complex(1, 0), complex(0, 1)],
+        ids=["real_complex", "imaginary_complex"],
+    )
+    def test_a_complex_number_is_rejected(self, value):
+        with pytest.raises(ValueError, match="not complex"):
+            make_config(rope_theta=value)
+
+    def test_a_decimal_is_rejected(self):
+        """Not a float or an int, so it is refused rather than coerced."""
+        from decimal import Decimal
+
+        with pytest.raises(ValueError, match="not Decimal"):
+            make_config(rope_theta=Decimal("10000"))
+
+    def test_a_fraction_is_rejected(self):
+        from fractions import Fraction
+
+        with pytest.raises(ValueError, match="not Fraction"):
+            make_config(rope_theta=Fraction(10000, 1))
+
+    @pytest.mark.parametrize(
+        "value", [-0.0, 5e-324, -5e-324], ids=["negative_zero", "tiny", "neg_tiny"]
+    )
+    def test_the_boundary_at_zero(self, value):
+        """-0.0 <= 0 is True, so negative zero is refused; the smallest
+        positive subnormal is not."""
+        if value > 0:
+            assert make_config(rope_theta=value).rope_theta == value
+        else:
+            with pytest.raises(ValueError, match="finite and positive"):
+                make_config(rope_theta=value)
+
+    def test_a_numpy_float_is_accepted(self):
+        """A real number that is a float subclass stays acceptable."""
+        import numpy
+
+        config = make_config(rope_theta=numpy.float64(10000.0))
+        assert float(config.rope_theta) == 10000.0
+
+    def test_rope_theta_value_returns_a_float(self):
+        config = make_config(rope_theta=10000)
+        assert config.rope_theta_value == 10000.0
+        assert type(config.rope_theta_value) is float
+
+    def test_rope_theta_value_rejects_an_unset_theta(self):
+        """None is a legitimate config state and not a usable number.
+
+        The key is optional in a HuggingFace config, so the field stays
+        optional; a caller that needs a number asks for one and is told
+        plainly when there is none.
+        """
+        config = make_config(rope_theta=None)
+        with pytest.raises(ValueError, match="declares no rope_theta"):
+            config.rope_theta_value
+
+    def test_has_rope_theta_reports_whether_one_was_configured(self):
+        assert make_config(rope_theta=10000.0).has_rope_theta is True
+        assert make_config(rope_theta=None).has_rope_theta is False
+
+    def test_a_valid_model_config_still_loads(self):
+        """The real Qwen2.5 base survives the stricter validation."""
+        config = make_config(rope_theta=1000000.0)
+        assert config.rope_theta == 1000000.0
+        assert config.rope_theta_value == 1000000.0
 
 
 # ---------------------------------------------------------------------------
