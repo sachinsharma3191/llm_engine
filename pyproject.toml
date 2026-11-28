@@ -17,8 +17,27 @@ dependencies = [
     "transformers>=5.24.1",
 ]
 
+# The Learning Lab's web stack. Deliberately optional: importing
+# custom_lllm_infereence_engine.engine must not require FastAPI, SQLAlchemy
+# or anything else below, and the engine, its tests and its benchmarks all
+# run without this extra installed.
+#
+#   uv sync --extra learning-lab
+#
+[project.optional-dependencies]
+learning-lab = [
+    "fastapi>=0.120.0",
+    "uvicorn[standard]>=0.40.0",
+    "sqlalchemy>=2.0.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.7.0",
+    "alembic>=1.14.0",
+    "httpx>=0.28.0",
+]
+
 [project.scripts]
 custom-lllm-infereence-engine = "custom_lllm_infereence_engine:main"
+learning-lab = "custom_lllm_infereence_engine.learning_lab.main:run"
 
 [build-system]
 requires = ["uv_build>=0.12.22,<0.13.0"]
