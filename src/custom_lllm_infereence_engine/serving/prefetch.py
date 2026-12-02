@@ -28,7 +28,9 @@ def main() -> int:
     revision = os.environ.get("ENGINE_REVISION") or None
     token = os.environ.get("HF_TOKEN") or None
     for model_id in model_ids():
-        path = snapshot_download(repo_id=model_id, revision=revision, allow_patterns=ALLOW, token=token)
+        path = snapshot_download(
+            repo_id=model_id, revision=revision, allow_patterns=ALLOW, token=token
+        )
         print(f"prefetched {model_id} at {path}", flush=True)
     return 0
 

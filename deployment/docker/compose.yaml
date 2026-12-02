@@ -1,35 +1,47 @@
-# Local stack: engine backend plus the Next.js console.
+# Full stack:  UI (frontend) -> main backend (gateway) -> model service (engine).
 #
-#   cp deployment/docker/.env.example deployment/docker/.env   # then set ENGINE_ADMIN_TOKEN
+#   cp deployment/docker/.env.example deployment/docker/.env   # set ENGINE_ADMIN_TOKEN
 #   docker compose -f deployment/docker/compose.yaml up --build -d --wait
 #   docker compose -f deployment/docker/compose.yaml down
 #
-# CUDA hosts add the GPU overlay:  -f deployment/docker/compose.cuda.yaml
-# Monitoring adds Prometheus:      -f deployment/docker/compose.monitoring.yaml
+# Host cache reuse:  -f deployment/docker/compose.host-cache.yaml (set HOST_HF_CACHE)
+# NVIDIA GPU:        -f deployment/docker/compose.cuda.yaml   (not verified here)
+# Prometheus:        -f deployment/docker/compose.monitoring.yaml
 
 name: engine
 
+x-backend-image: &backend-image
+  build:
+    context: ../..
+    dockerfile: deployment/docker/backend.Dockerfile
+  image: custom-lllm-engine-backend:local
+
 services:
-  # The LLM layer: fetch weights once into the cache volume, then exit.
+  # Fetches the checkpoint into the cache volume, then exits.
   model-init:
-    image: custom-lllm-engine-backend:local
-    build:
-      context: ../..
-      dockerfile: deployment/docker/backend.Dockerfile
+    <<: *backend-image
     command: ["python", "-m", "custom_lllm_infereence_engine.serving.prefetch"]
     environment:
       ENGINE_MODEL_ID: ${ENGINE_MODEL_ID:-Qwen/Qwen2.5-0.5B}
       ENGINE_REVISION: ${ENGINE_REVISION:-}
+      HF_TOKEN: ${HF_TOKEN:-}
       HF_HOME: /home/engine/.cache/huggingface
     volumes:
       - hf-cache:/home/engine/.cache/huggingface
     restart: "no"
 
-  backend:
-    build:
-      context: ../..
-      dockerfile: deployment/docker/backend.Dockerfile
-    image: custom-lllm-engine-backend:local
+  # Model service: owns the engine, downloads, switching and the SQLite job state.
+  model-service:
+    <<: *backend-image
+    command:
+      - uvicorn
+      - custom_lllm_infereence_engine.model_service.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --timeout-graceful-shutdown
+      - "30"
     env_file:
       - path: .env
         required: false
@@ -43,17 +55,40 @@ services:
       ENGINE_MAX_CONCURRENT: ${ENGINE_MAX_CONCURRENT:-32}
       ENGINE_DEADLINE_SECONDS: ${ENGINE_DEADLINE_SECONDS:-120}
       ENGINE_ADMIN_TOKEN: ${ENGINE_ADMIN_TOKEN:-}
+      ENGINE_STATE_DB: /home/engine/state/engine-state.sqlite3
+      HF_HOME: /home/engine/.cache/huggingface
     ports:
-      - "${ENGINE_PORT:-8000}:8000"
+      - "${ENGINE_PORT:-8001}:8000"
     volumes:
-      # Model weights persist here. Nothing else is persisted: KV state is per process.
+      # Weights and the job database persist. KV state does not persist.
       - hf-cache:/home/engine/.cache/huggingface
+      - engine-state:/home/engine/state
     depends_on:
       model-init:
         condition: service_completed_successfully
     stop_grace_period: 35s
     restart: unless-stopped
 
+  # Main backend: the public API the UI talks to. Holds no model.
+  backend:
+    <<: *backend-image
+    command:
+      - uvicorn
+      - custom_lllm_infereence_engine.gateway.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    environment:
+      ENGINE_MODEL_SERVICE_URL: http://model-service:8000
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      model-service:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # UI: calls only the main backend, never the model service.
   frontend:
     build:
       context: ../../frontend
@@ -73,3 +108,4 @@ services:
 
 volumes:
   hf-cache: {}
+  engine-state: {}

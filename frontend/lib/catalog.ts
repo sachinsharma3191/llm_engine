@@ -24,6 +24,7 @@ export interface JobStatus {
   kind: string;
   model_id: string;
   status: "running" | "done" | "failed";
+  progress: number | null;
   error: string | null;
 }
 

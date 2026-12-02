@@ -1,7 +1,7 @@
-# NVIDIA overlay. Requires the NVIDIA Container Toolkit on the host.
+# NVIDIA overlay for the model service. Requires the NVIDIA Container Toolkit.
 # Not verified here: no CUDA device was available when this was written.
 services:
-  backend:
+  model-service:
     environment:
       ENGINE_DEVICE: cuda
       ENGINE_DTYPE: float16

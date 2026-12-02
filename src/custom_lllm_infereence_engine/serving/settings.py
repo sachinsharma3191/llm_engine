@@ -33,6 +33,8 @@ class ServingSettings:
     admin_token: str | None = None
     # Prepended to chat requests that do not bring their own system message.
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
+    # SQLite file for model jobs and the active model. ":memory:" is for tests only.
+    state_db: str = "engine-state.sqlite3"
 
     def __post_init__(self) -> None:
         for name in (
@@ -86,4 +88,5 @@ class ServingSettings:
             ),
             admin_token=read("ADMIN_TOKEN", str, base.admin_token),
             system_prompt=read("SYSTEM_PROMPT", str, base.system_prompt),
+            state_db=read("STATE_DB", str, base.state_db),
         )

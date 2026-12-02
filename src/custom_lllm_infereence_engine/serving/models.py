@@ -1,48 +1,77 @@
-"""Model catalog, background downloads and model switching for the serving app.
+"""Model catalog, background downloads with progress, and in-place model switching.
 
-Downloads run on worker threads and report status by job id. A load builds the
-new engine in the background, drains the old one, and swaps them. Requests get a
-503 while the swap is in progress, so no request can run against a half-built engine.
+Jobs and the active model are persisted in the model service's SQLite store, so
+job status survives a restart. A download runs on a worker thread, and a monitor
+thread records progress every two seconds: bytes on disk against the expected
+total from the Hub. A load releases the running engine, builds the new one, and
+rolls back to the previous model if the new one fails.
 """
 
+import fnmatch
 import re
 import threading
 import time
-import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 
-from huggingface_hub import scan_cache_dir, snapshot_download
+from huggingface_hub import HfApi, scan_cache_dir, snapshot_download
 
 from .catalog import CATALOG
 
-REPO_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(/[A-Za-z0-9][A-Za-z0-9._-]{0,95})?$")
-ALLOW = ["*.json", "*.safetensors", "*.txt", "tokenizer*", "merges.txt", "vocab*", "*.model"]
+REPO_ID = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(/[A-Za-z0-9][A-Za-z0-9._-]{0,95})?$"
+)
+ALLOW = [
+    "*.json",
+    "*.safetensors",
+    "*.txt",
+    "tokenizer*",
+    "merges.txt",
+    "vocab*",
+    "*.model",
+]
+PROGRESS_SECONDS = 2.0
 
 
 class ModelRequestError(ValueError):
     """The request names a model the manager will not accept."""
 
 
-@dataclass
-class Job:
-    job_id: str
-    kind: str  # download | load
-    model_id: str
-    status: str = "running"  # running | done | failed
-    error: str | None = None
-    started: float = field(default_factory=time.time)
-    finished: float | None = None
-
-
 def validate_model_id(model_id: str) -> str:
     if not isinstance(model_id, str) or not REPO_ID.match(model_id.strip()):
-        raise ModelRequestError("model id must look like 'owner/name' (letters, digits, . _ -)")
+        raise ModelRequestError(
+            "model id must look like 'owner/name' (letters, digits, . _ -)"
+        )
     return model_id.strip()
+
+
+def expected_bytes(model_id: str) -> int | None:
+    """Total size of the files a download fetches, from the Hub. None if the Hub cannot say."""
+    try:
+        info = HfApi().model_info(model_id, files_metadata=True)
+    except Exception:  # noqa: BLE001 - progress is best-effort; the download still runs
+        return None
+    total = 0
+    for sibling in info.siblings or []:
+        if sibling.size and any(
+            fnmatch.fnmatch(sibling.rfilename, pattern) for pattern in ALLOW
+        ):
+            total += sibling.size
+    return total or None
+
+
+def cached_bytes(model_id: str) -> int:
+    try:
+        for repo in scan_cache_dir().repos:
+            if repo.repo_type == "model" and repo.repo_id == model_id:
+                return repo.size_on_disk
+    except Exception:  # noqa: BLE001
+        return 0
+    return 0
 
 
 class ModelManager:
 
-    def __init__(self, settings, builder, *, install, release, active, finish):
+    def __init__(self, settings, builder, *, store, install, release, active, finish):
         """Hooks into the serving app.
 
         ``release()`` drains and stops the running engine. ``install(bundle)`` starts
@@ -50,28 +79,33 @@ class ModelManager:
         """
         self._settings = settings
         self._builder = builder
+        self._store = store
         self._install = install
         self._release = release
         self._active = active
         self._finish = finish
         self._lock = threading.Lock()
-        self._jobs: dict[str, Job] = {}
         self.loading: str | None = None
         self.last_error: str | None = None
 
-    # ----- catalog and cache -----
+    # ----- catalog -----
 
     def installed_ids(self) -> set[str]:
         try:
-            return {repo.repo_id for repo in scan_cache_dir().repos if repo.repo_type == "model" and repo.size_on_disk > 0}
-        except Exception:  # noqa: BLE001 - an unreadable cache means nothing is marked installed
+            return {
+                repo.repo_id
+                for repo in scan_cache_dir().repos
+                if repo.repo_type == "model" and repo.size_on_disk > 0
+            }
+        except (
+            Exception
+        ):  # noqa: BLE001 - an unreadable cache means nothing is marked installed
             return set()
 
     def catalog(self, active: str | None) -> list[dict]:
         installed = self.installed_ids()
-        rows = []
-        for entry in CATALOG:
-            rows.append({
+        return [
+            {
                 "id": entry.model_id,
                 "architecture": entry.architecture,
                 "params_billion": entry.params_billion,
@@ -81,55 +115,91 @@ class ModelManager:
                 "note": entry.note,
                 "installed": entry.model_id in installed,
                 "active": entry.model_id == active,
-            })
-        return rows
+            }
+            for entry in CATALOG
+        ]
 
     # ----- jobs -----
 
-    def job(self, job_id: str) -> Job | None:
-        return self._jobs.get(job_id)
+    def job(self, job_id: str) -> dict | None:
+        return self._store.get_job(job_id)
 
-    def _start(self, kind: str, model_id: str, target) -> Job:
-        job = Job(job_id=uuid.uuid4().hex, kind=kind, model_id=model_id)
-        self._jobs[job.job_id] = job
-
+    def _run(self, job: dict, work) -> dict:
         def run():
             try:
-                target()
-                job.status = "done"
-            except Exception as exc:  # noqa: BLE001 - reported on the job, never raised to a thread
-                job.status = "failed"
-                job.error = f"{type(exc).__name__}: {exc}"
-            finally:
-                job.finished = time.time()
+                work(job["id"])
+                self._store.update_job(
+                    job["id"],
+                    status="done",
+                    progress=1.0 if job["kind"] == "download" else None,
+                    finished=time.time(),
+                )
+            except (
+                Exception
+            ) as exc:  # noqa: BLE001 - recorded on the job, never raised to a thread
+                self._store.update_job(
+                    job["id"],
+                    status="failed",
+                    error=f"{type(exc).__name__}: {exc}",
+                    finished=time.time(),
+                )
 
-        threading.Thread(target=run, name=f"{kind}-{job.job_id[:8]}", daemon=True).start()
+        threading.Thread(
+            target=run, name=f"{job['kind']}-{job['id'][:8]}", daemon=True
+        ).start()
         return job
 
-    def download(self, model_id: str) -> Job:
+    def download(self, model_id: str) -> dict:
         model_id = validate_model_id(model_id)
-        return self._start("download", model_id, lambda: snapshot_download(repo_id=model_id, allow_patterns=ALLOW))
+        job = self._store.create_job("download", model_id)
+        total = {"bytes": None}
 
-    def load(self, model_id: str) -> Job:
+        def work(job_id: str) -> None:
+            total["bytes"] = expected_bytes(model_id)
+            done = threading.Event()
+
+            def monitor() -> None:
+                while not done.wait(PROGRESS_SECONDS):
+                    if total["bytes"]:
+                        self._store.update_job(
+                            job_id,
+                            progress=min(0.99, cached_bytes(model_id) / total["bytes"]),
+                        )
+
+            watcher = threading.Thread(target=monitor, daemon=True)
+            watcher.start()
+            try:
+                snapshot_download(repo_id=model_id, allow_patterns=ALLOW)
+            finally:
+                done.set()
+
+        return self._run(job, work)
+
+    def load(self, model_id: str) -> dict:
         model_id = validate_model_id(model_id)
         with self._lock:
             if self.loading is not None:
                 raise ModelRequestError(f"already loading {self.loading}")
             self.loading = model_id
             self.last_error = None
+        job = self._store.create_job("load", model_id)
 
-        def switch():
-            # Release first: two models at once do not fit in a small Docker VM.
+        def work(job_id: str) -> None:
             previous = self._active()
             try:
                 self._release()
                 try:
                     bundle = self._builder(replace(self._settings, model_id=model_id))
                 except Exception:
-                    if previous:  # put the previous model back before reporting the failure
-                        self._install(self._builder(replace(self._settings, model_id=previous)))
+                    if (
+                        previous
+                    ):  # put the previous model back before reporting the failure
+                        self._install(
+                            self._builder(replace(self._settings, model_id=previous))
+                        )
                     raise
                 self._install(bundle)
+                self._store.set_state("active_model", model_id)
             except Exception as exc:
                 self.last_error = f"{type(exc).__name__}: {exc}"
                 raise
@@ -137,4 +207,4 @@ class ModelManager:
                 self.loading = None
                 self._finish()
 
-        return self._start("load", model_id, switch)
+        return self._run(job, work)

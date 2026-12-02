@@ -4,6 +4,6 @@ services:
   model-init:
     volumes:
       - ${HOST_HF_CACHE:?set HOST_HF_CACHE to your Hugging Face cache directory}:/home/engine/.cache/huggingface
-  backend:
+  model-service:
     volumes:
       - ${HOST_HF_CACHE:?set HOST_HF_CACHE to your Hugging Face cache directory}:/home/engine/.cache/huggingface

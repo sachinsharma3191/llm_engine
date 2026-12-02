@@ -8,6 +8,7 @@ interface Tracked {
   kind: "download" | "load";
   jobId: string;
   status: "running" | "done" | "failed";
+  progress: number | null;
   error: string | null;
 }
 
@@ -46,7 +47,7 @@ export default function ModelsPage() {
         try {
           const job = await jobStatus(t.jobId);
           if (job.status !== "running") {
-            next[modelId] = { ...t, status: job.status, error: job.error };
+            next[modelId] = { ...t, status: job.status, progress: job.progress, error: job.error };
             finished = true;
           }
         } catch {
@@ -65,7 +66,7 @@ export default function ModelsPage() {
     setNotice(null);
     try {
       const jobId = await startJob(kind, modelId);
-      setTracked((prev) => ({ ...prev, [modelId]: { kind, jobId, status: "running", error: null } }));
+      setTracked((prev) => ({ ...prev, [modelId]: { kind, jobId, status: "running", progress: 0, error: null } }));
       setNotice(kind === "download" ? `Downloading ${modelId}…` : `Switching to ${modelId}. Requests pause briefly.`);
     } catch (problem) {
       setNotice(problem instanceof Error ? problem.message : "the request failed");
@@ -75,7 +76,13 @@ export default function ModelsPage() {
   const busy = running;
   const statusOf = (model: CatalogModel): string => {
     const job = tracked[model.id];
-    if (job?.status === "running") return job.kind === "download" ? "downloading…" : "switching…";
+    if (job?.status === "running") {
+      if (job.kind === "download") {
+        const percent = job.progress === null ? "" : ` ${Math.round(job.progress * 100)}%`;
+        return `downloading…${percent}`;
+      }
+      return "switching…";
+    }
     if (job?.status === "failed") return `failed: ${job.error ?? "unknown error"}`;
     if (model.active) return "active";
     if (model.installed) return "installed";

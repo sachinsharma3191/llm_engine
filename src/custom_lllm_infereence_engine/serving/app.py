@@ -12,6 +12,7 @@ Errors use one shape: ``{"error": {"type": ..., "message": ...}}``.
 """
 
 import asyncio
+from dataclasses import replace
 import json
 import time
 import uuid
@@ -77,12 +78,25 @@ def create_app(
 
         builder = build_default_bundle
 
-    state: dict = {"runtime": None, "semaphore": None, "startup_error": None, "switching": False}
+    from ..model_service.store import JobStore
+
+    store = JobStore(settings.state_db)
+    store.mark_interrupted()
+    state: dict = {
+        "runtime": None,
+        "semaphore": None,
+        "startup_error": None,
+        "switching": False,
+    }
 
     async def load() -> None:
         """Build the engine in the background so health endpoints answer while it loads."""
         try:
-            bundle = await asyncio.to_thread(builder, settings)
+            # The last successfully loaded model wins over the configured default.
+            persisted = store.get_state("active_model")
+            bundle = await asyncio.to_thread(
+                builder, replace(settings, model_id=persisted or settings.model_id)
+            )
             state["runtime"] = EngineRuntime(bundle)
             state["semaphore"] = asyncio.Semaphore(settings.max_concurrent_requests)
         except Exception as exc:  # noqa: BLE001 - reported by readiness, never hidden
@@ -115,7 +129,9 @@ def create_app(
     def runtime() -> EngineRuntime:
         current = state["runtime"]
         if state["switching"]:
-            raise ApiError(503, "switching_model", "the model is being switched; retry shortly")
+            raise ApiError(
+                503, "switching_model", "the model is being switched; retry shortly"
+            )
         if current is None:
             raise ApiError(
                 503, "not_ready", state["startup_error"] or "engine is starting"
@@ -147,6 +163,7 @@ def create_app(
     manager = ModelManager(
         settings,
         builder,
+        store=store,
         install=install,
         release=release,
         active=active_model,
@@ -174,7 +191,7 @@ def create_app(
         except ModelRequestError as exc:
             raise ApiError(400, "invalid_request", str(exc)) from exc
         return JSONResponse(
-            {"job_id": job.job_id, "status": job.status, "model_id": job.model_id},
+            {"job_id": job["id"], "status": job["status"], "model_id": job["model_id"]},
             status_code=202,
         )
 
@@ -192,7 +209,7 @@ def create_app(
                 str(exc),
             ) from exc
         return JSONResponse(
-            {"job_id": job.job_id, "status": job.status, "model_id": job.model_id},
+            {"job_id": job["id"], "status": job["status"], "model_id": job["model_id"]},
             status_code=202,
         )
 
@@ -202,11 +219,12 @@ def create_app(
         if job is None:
             raise ApiError(404, "not_found", "unknown job")
         return {
-            "job_id": job.job_id,
-            "kind": job.kind,
-            "model_id": job.model_id,
-            "status": job.status,
-            "error": job.error,
+            "job_id": job["id"],
+            "kind": job["kind"],
+            "model_id": job["model_id"],
+            "status": job["status"],
+            "progress": job["progress"],
+            "error": job["error"],
         }
 
     @app.get("/health/live")
@@ -245,7 +263,9 @@ def create_app(
                     "object": "model",
                     "owned_by": "local",
                     "chat_template": bool(
-                        getattr(current.bundle.tokenizer.tokenizer, "chat_template", None)
+                        getattr(
+                            current.bundle.tokenizer.tokenizer, "chat_template", None
+                        )
                     ),
                     "device": current.bundle.device,
                     "dtype": current.bundle.dtype,
@@ -347,7 +367,7 @@ def create_app(
                     current,
                 ),
                 media_type="text/event-stream",
-                headers={"Cache-Control": "no-cache"},
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )
         finished = False
         try:
@@ -378,7 +398,14 @@ def create_app(
         if reason is FinishReason.FAILED:
             raise ApiError(500, "engine_error", error or "generation failed")
         prompt_tokens = len(current.bundle.tokenizer.encode(text).input_ids)
-        choices = [{"index": 0, "text": "".join(parts), "finish_reason": FINISH_REASONS[reason], "token_ids": tokens}]
+        choices = [
+            {
+                "index": 0,
+                "text": "".join(parts),
+                "finish_reason": FINISH_REASONS[reason],
+                "token_ids": tokens,
+            }
+        ]
         if kind == "chat.completion":
             choices = [_chat_choice(choices[0], streaming=False)]
         return {
@@ -418,13 +445,22 @@ def create_app(
             item = await stream.queue.get()
             if item[0] == "token":
                 if item[2]:
-                    chunk_choice = {"index": 0, "text": item[2], "finish_reason": None, "token_id": item[1]}
+                    chunk_choice = {
+                        "index": 0,
+                        "text": item[2],
+                        "finish_reason": None,
+                        "token_id": item[1],
+                    }
                     if kind == "chat.completion":
                         chunk_choice = _chat_choice(chunk_choice, streaming=True)
                     yield frame(
                         {
                             "id": req_id,
-                            "object": "chat.completion.chunk" if kind == "chat.completion" else kind,
+                            "object": (
+                                "chat.completion.chunk"
+                                if kind == "chat.completion"
+                                else kind
+                            ),
                             "created": created,
                             "model": model_id,
                             "choices": [chunk_choice],
@@ -439,13 +475,21 @@ def create_app(
                     event="error",
                 )
             else:
-                final_choice = {"index": 0, "text": tail, "finish_reason": FINISH_REASONS[reason]}
+                final_choice = {
+                    "index": 0,
+                    "text": tail,
+                    "finish_reason": FINISH_REASONS[reason],
+                }
                 if kind == "chat.completion":
                     final_choice = _chat_choice(final_choice, streaming=True)
                 yield frame(
                     {
                         "id": req_id,
-                        "object": "chat.completion.chunk" if kind == "chat.completion" else kind,
+                        "object": (
+                            "chat.completion.chunk"
+                            if kind == "chat.completion"
+                            else kind
+                        ),
                         "created": created,
                         "model": model_id,
                         "choices": [final_choice],
@@ -465,7 +509,10 @@ def create_app(
                 "this tokenizer ships no chat template",
             )
         messages = [{"role": m.role, "content": m.content} for m in body.messages]
-        if not any(message["role"] == "system" for message in messages) and settings.system_prompt:
+        if (
+            not any(message["role"] == "system" for message in messages)
+            and settings.system_prompt
+        ):
             messages.insert(0, {"role": "system", "content": settings.system_prompt})
         text = tokenizer.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True

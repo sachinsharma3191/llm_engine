@@ -58,6 +58,7 @@ def settings(**overrides) -> ServingSettings:
         max_new_tokens_limit=32,
         default_deadline_seconds=None,
         stream_idle_timeout_seconds=30.0,
+        state_db=":memory:",
     )
     values.update(overrides)
     return ServingSettings(**values)

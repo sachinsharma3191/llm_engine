@@ -110,13 +110,15 @@ class TestDeploymentWiring:
         text = (DEPLOY / "docker" / ".env.example").read_text()
         assert "replace-me" in text
 
-    def test_compose_declares_a_health_gate_and_a_persistent_model_cache_only(self):
+    def test_compose_splits_the_gateway_from_the_model_service(self):
         compose = yaml.safe_load((DEPLOY / "docker" / "compose.yaml").read_text())
         assert (
             compose["services"]["frontend"]["depends_on"]["backend"]["condition"]
             == "service_healthy"
         )
-        assert list(compose["volumes"]) == ["hf-cache"]
+        assert set(compose["volumes"]) == {"hf-cache", "engine-state"}
+        assert "model-service" in compose["services"]
+        assert compose["services"]["backend"]["depends_on"]["model-service"]["condition"] == "service_healthy"
 
     def test_compose_file_is_valid_when_docker_is_available(self):
         try:
