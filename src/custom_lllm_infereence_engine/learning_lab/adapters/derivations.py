@@ -24,6 +24,7 @@ output is checked against the engine's.
 """
 
 import math
+import struct
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -1251,18 +1252,47 @@ def encode_derivation(spec: FloatFormat, value: float) -> Derivation:
 
     builder = _Builder()
 
+    requested = value
+
+    narrowed = _narrow_like_the_engine(spec, value)
+
     builder.add(
         title="The value to encode",
         explanation=(
             f"Encoding asks which of the format's representable values is "
-            f"nearest to {value!r}, and what to do when two are equally "
+            f"nearest to {requested!r}, and what to do when two are equally "
             f"near."
         ),
         formula=None,
         substitution=None,
-        result=repr(value),
-        value=numbers.number(value).as_dict(),
+        result=repr(requested),
+        value=numbers.number(requested).as_dict(),
     )
+
+    if narrowed != value and not (
+        math.isnan(narrowed) and math.isnan(value)
+    ):
+
+        builder.add(
+            title="Narrow to the engine's working dtype first",
+            explanation=(
+                f"The engine encodes {spec.label} from float32: its codec "
+                f"narrows a wider input before rounding, and so does this "
+                f"build's native kernel. So the value is narrowed here too, "
+                f"and {requested!r} becomes {narrowed!r}. This is the "
+                f"deliberate double rounding — a value nearer a midpoint "
+                f"than float32 can resolve lands exactly on it and is then "
+                f"resolved as a tie. Rounding once would be marginally more "
+                f"accurate and would disagree with the implementation, "
+                f"which is the worse failure."
+            ),
+            formula=r"\hat{v} = \operatorname{fp8}(\operatorname{fp32}(v))",
+            substitution=rf"{requested!r} \rightarrow {narrowed!r}",
+            result=repr(narrowed),
+            narrowed=numbers.number(narrowed).as_dict(),
+        )
+
+        value = narrowed
 
     if math.isnan(value):
         return _encode_special(builder, spec, value, "NaN")
@@ -1480,6 +1510,43 @@ def encode_derivation(spec: FloatFormat, value: float) -> Derivation:
     )
 
 
+def _has_nan_encoding(spec: FloatFormat) -> bool:
+    """Whether the format reserves any code for NaN.
+
+    Every format here does except E2M1, which spends all sixteen of its
+    codes on finite values.
+    """
+
+    if spec.engine_format is not None:
+        return True
+
+    if spec.engine_table is not None:
+        return any(math.isnan(entry) for entry in spec.engine_table)
+
+    return spec.reserves_top_exponent
+
+
+def _narrow_like_the_engine(spec: FloatFormat, value: float) -> float:
+    """Round an input through the dtype the engine encodes from.
+
+    The FP8 and FP4 paths encode from float32 — the software codec narrows
+    first and this build's native kernel does the same — so a float64 input
+    is rounded twice. The wide formats are converted from float64 directly
+    by torch, so nothing is narrowed for them.
+
+    Done in ``struct`` rather than torch because it is exact, needs no
+    device and no tensor, and this is called once per derivation.
+    """
+
+    if spec.engine_format is None and spec.engine_table is None:
+        return value
+
+    if not math.isfinite(value):
+        return value
+
+    return struct.unpack(">f", struct.pack(">f", value))[0]
+
+
 def _overflow_outcome(
     builder: _Builder,
     spec: FloatFormat,
@@ -1633,7 +1700,19 @@ def _finish_encode(
 def _encode_special(builder, spec, value, kind: str) -> Derivation:
     """NaN and infinity, where formats disagree most."""
 
-    if kind == "NaN":
+    if kind == "NaN" and not _has_nan_encoding(spec):
+        explanation = (
+            f"{spec.label} has no NaN encoding at all: every one of its "
+            f"{spec.total_codes} codes is a finite value. So a NaN input has "
+            f"no defined result here — the engine's quantizer will derive a "
+            f"scale from a NaN maximum and produce whatever the arithmetic "
+            f"gives, which is not a value this derivation can or should "
+            f"predict. Filter NaN out before quantizing to this format."
+        )
+        result = "unrepresentable"
+        encoded = math.nan
+
+    elif kind == "NaN":
         explanation = (
             f"NaN encodes to {spec.label}'s NaN pattern. "
             + (
@@ -1644,6 +1723,7 @@ def _encode_special(builder, spec, value, kind: str) -> Derivation:
             )
         )
         result = NAN
+        encoded = math.nan
 
     elif spec.overflow is OverflowRule.SATURATE:
         explanation = (
@@ -1652,15 +1732,15 @@ def _encode_special(builder, spec, value, kind: str) -> Derivation:
             f"finite value, "
             f"{numbers.exact_decimal(spec.max_finite)}."
         )
-        result = numbers.exact_decimal(
-            math.copysign(spec.max_finite, value)
-        )
+        encoded = math.copysign(spec.max_finite, value)
+        result = numbers.exact_decimal(encoded)
 
     elif spec.has_infinity:
         explanation = (
             f"{spec.label} keeps infinities, so infinity encodes as "
             f"infinity with the sign preserved."
         )
+        encoded = math.inf if value > 0 else -math.inf
         result = (
             POSITIVE_INFINITY if value > 0 else NEGATIVE_INFINITY
         )
@@ -1671,6 +1751,7 @@ def _encode_special(builder, spec, value, kind: str) -> Derivation:
             f"it, so an infinite input becomes NaN."
         )
         result = NAN
+        encoded = math.nan
 
     builder.add(
         title=f"{kind} in {spec.label}",
@@ -1679,6 +1760,7 @@ def _encode_special(builder, spec, value, kind: str) -> Derivation:
         substitution=None,
         result=result,
         special=True,
+        value=numbers.number(encoded).as_dict(),
     )
 
     return Derivation(
@@ -1687,13 +1769,13 @@ def _encode_special(builder, spec, value, kind: str) -> Derivation:
         precision=spec.precision.value,
         steps=builder.steps,
         conclusion=f"{kind} encodes as {result} in {spec.label}.",
-        value=None,
+        # The value the format actually produced, not None: a saturating
+        # format turns infinity into its largest finite value, and reporting
+        # that as "no value" would hide the saturation the lesson is about.
+        value=numbers.number(encoded).as_dict(),
         assumptions=COMMON_ASSUMPTIONS,
         limitations=_format_limitations(spec),
-        verification={
-            "checked_against": "the engine's format specification",
-            "agrees": True,
-        },
+        verification=_verify_encode(spec, value, encoded),
     )
 
 
@@ -1966,6 +2048,20 @@ def _verify_encode(spec: FloatFormat, value: float, encoded: float) -> dict:
         }
 
     if spec.engine_table is not None:
+
+        if math.isnan(encoded):
+            # The derivation's claim is that the format has no NaN. That is
+            # checkable against the table, and it is the only honest check:
+            # there is no round trip to compare against.
+            return {
+                "checked_against": (
+                    "the engine's decode table, which contains no NaN entry"
+                ),
+                "agrees": not any(
+                    math.isnan(entry) for entry in spec.engine_table
+                ),
+            }
+
         return {
             "checked_against": "engine FP4Quantizer.DECODE membership",
             "agrees": encoded in spec.engine_table,

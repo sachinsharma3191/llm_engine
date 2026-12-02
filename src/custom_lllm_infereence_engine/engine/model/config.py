@@ -143,11 +143,18 @@ class ModelConfigLoader:
     )
 
     @staticmethod
-    def load(model_id: str) -> ModelConfig:
+    def load(model_id: str, revision: str | None = None) -> ModelConfig:
+        """Read a model's configuration, optionally pinned to a revision.
+
+        ``revision`` exists so a benchmark can state which commit of a model
+        it measured. Omitting it reads whatever the hub serves as current,
+        which is the previous behaviour.
+        """
 
         config_path = hf_hub_download(
             repo_id=model_id,
             filename="config.json",
+            revision=revision,
         )
 
         with open(config_path, "r", encoding="utf-8") as file:

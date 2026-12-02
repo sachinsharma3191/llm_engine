@@ -49,12 +49,17 @@ class ModelLoader:
         device: torch.device,
         precision: PrecisionType,
         quantization: QuantizationManager | None = None,
+        revision: str | None = None,
     ) -> LoadedModel:
         """Load a model at a precision, optionally applying a quantization policy.
 
         ``quantization`` is independent of ``precision``: the weights are read
         in ``precision``'s dtype, then the policy is applied to the matrices.
         Omitting it leaves the load behaviour exactly as it was.
+
+        ``revision`` pins the model to a commit, branch or tag so a benchmark
+        can report what it measured. Omitting it reads whatever the hub
+        serves as current.
         """
 
         start = perf_counter()
@@ -68,11 +73,14 @@ class ModelLoader:
         dtype = PrecisionManager.get_dtype(precision)
 
         # 2. Read model configuration.
-        config = ModelConfigLoader.load(model_id)
+        config = ModelConfigLoader.load(model_id, revision=revision)
 
         # 3. Load model weights.
+        # The same revision reads the configuration and the weights, so a
+        # pinned run cannot pair one commit's config with another's tensors.
         model = AutoModelForCausalLM.from_pretrained(
             model_id,
+            revision=revision,
             dtype=dtype,
             device_map={"": str(device)},
             low_cpu_mem_usage=True,

@@ -75,7 +75,7 @@ def tiny_config():
 def patched_load(monkeypatch):
     """Patch the download and the config read; everything else is real."""
 
-    state = {"model": None, "kwargs": None}
+    state = {"model": None, "kwargs": None, "config_revision": None}
 
     def fake_from_pretrained(model_id, **kwargs):
         state["kwargs"] = kwargs
@@ -86,12 +86,16 @@ def patched_load(monkeypatch):
         state["model"] = model
         return model
 
+    def fake_config_load(model_id, revision=None):
+        # The loader pins the configuration read to the same revision as the
+        # weight read, so the stub records what it was given.
+        state["config_revision"] = revision
+        return tiny_config()
+
     monkeypatch.setattr(
         mod.AutoModelForCausalLM, "from_pretrained", fake_from_pretrained
     )
-    monkeypatch.setattr(
-        mod.ModelConfigLoader, "load", lambda model_id: tiny_config()
-    )
+    monkeypatch.setattr(mod.ModelConfigLoader, "load", fake_config_load)
 
     return state
 
@@ -141,6 +145,28 @@ class TestLoad:
         assert loaded.config.model_id == "synthetic/tiny"
         assert loaded.device == CPU
         assert loaded.precision is PrecisionType.FP32
+
+    def test_the_revision_pins_both_reads(self, patched_load):
+        # One revision must reach the configuration read and the weight read,
+        # or a pinned run could pair one commit's config with another's
+        # tensors.
+        ModelLoader.load(
+            "synthetic/tiny",
+            CPU,
+            PrecisionType.FP32,
+            revision="abc1234",
+        )
+
+        assert patched_load["config_revision"] == "abc1234"
+        assert patched_load["kwargs"]["revision"] == "abc1234"
+
+    def test_omitting_the_revision_reads_whatever_is_current(
+        self, patched_load
+    ):
+        ModelLoader.load("synthetic/tiny", CPU, PrecisionType.FP32)
+
+        assert patched_load["config_revision"] is None
+        assert patched_load["kwargs"]["revision"] is None
 
     @pytest.mark.parametrize(
         "precision, dtype",
@@ -225,7 +251,7 @@ class TestLoad:
             mod.AutoModelForCausalLM, "from_pretrained", explode
         )
         monkeypatch.setattr(
-            mod.ModelConfigLoader, "load", lambda model_id: tiny_config()
+            mod.ModelConfigLoader, "load", lambda model_id, revision=None: tiny_config()
         )
 
         with pytest.raises(OSError, match="404 not found"):
@@ -235,7 +261,7 @@ class TestLoad:
         monkeypatch.setattr(
             mod.ModelConfigLoader,
             "load",
-            lambda model_id: (_ for _ in ()).throw(
+            lambda model_id, revision=None: (_ for _ in ()).throw(
                 ValueError("Unsupported model type: falcon")
             ),
         )
@@ -251,7 +277,7 @@ class TestLoad:
             lambda model_id, **kwargs: tiny_model(dtype=torch.float64),
         )
         monkeypatch.setattr(
-            mod.ModelConfigLoader, "load", lambda model_id: tiny_config()
+            mod.ModelConfigLoader, "load", lambda model_id, revision=None: tiny_config()
         )
 
         with pytest.raises(RuntimeError, match="has precision"):

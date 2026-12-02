@@ -616,8 +616,22 @@ class TestLoad:
         mock_download.assert_called_once_with(
             repo_id="Qwen/Qwen2.5-0.5B",
             filename="config.json",
+            revision=None,
         )
         assert config == make_config()
+
+    def test_a_revision_pins_the_download(self, tmp_path):
+        path = self.write_payload(tmp_path, BASE_PAYLOAD)
+        with patch.object(
+            mod, "hf_hub_download", return_value=path
+        ) as mock_download:
+            ModelConfigLoader.load("Qwen/Qwen2.5-0.5B", revision="abc1234")
+
+        mock_download.assert_called_once_with(
+            repo_id="Qwen/Qwen2.5-0.5B",
+            filename="config.json",
+            revision="abc1234",
+        )
 
     def test_model_id_is_threaded_through_to_the_result(self, tmp_path):
         path = self.write_payload(tmp_path, BASE_PAYLOAD)

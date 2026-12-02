@@ -1,6 +1,6 @@
 # Known Limitations
 
-Last reviewed 2026-11-27, against PyTorch 2.15.0 on macOS arm64.
+Last reviewed 2026-11-30, against PyTorch 2.15.0 on macOS arm64.
 
 ## Capability, not performance
 
@@ -60,7 +60,7 @@ and `emulated` on MPS within one process, which
 
 **CUDA is entirely unverified.** No CUDA device exists on the development
 machine. CUDA code paths are written and left uncovered — never mocked and
-reported as hardware verification. The 13 uncovered production statements are
+reported as hardware verification. The 14 uncovered production statements are
 listed in TEST_REPORT.md, and IMPLEMENTATION_TRACKER.md carries the commands
 to verify them on CUDA hardware.
 
@@ -231,6 +231,149 @@ policy: padding is zero and the range is already clamped to include zero, so
 masking changes nothing. It is kept because it would matter if the policy
 changed, at the cost of two small index tensors per call.
 
+## Model-level evaluation (Q10.11, Q10.12)
+
+**The real-model measurements are small.** 248 scored target tokens of
+hand-written text across 4 documents at sequence length 64. That is enough
+to separate a format that destroys the model from one that does not — and
+per-tensor INT4 destroys it — but nowhere near enough to rank two formats
+that differ by a percent. The −0.65% perplexity *improvement* from INT8
+group-64 is well inside that noise and should be read as "no measurable
+change", not as an improvement.
+
+**The bundled corpus is not a quality benchmark.** It is 18 hand-written
+documents over ten categories, versioned and fingerprinted so a regression
+is detectable. A real quality claim needs a standard corpus orders of
+magnitude larger, which `from_jsonl` and `from_text_file` accept but which
+nothing here downloads or bundles.
+
+**A published corpus can be read, and has not been.** `standard_corpus.py`
+reads WikiText-2 or WikiText-103 through the `datasets` library, which is an
+optional dependency. Three things about it are worth stating plainly:
+
+* **Nothing in this repository has run it against the real dataset.** Every
+  test drives it through an injected reader or a stub `datasets` module, and
+  `allow_download` defaults to False, so no figure anywhere in these
+  documents is attributed to a published corpus.
+* **The boundary rule is part of the protocol, not a presentation choice.**
+  WikiText's raw test split is a stream of lines. `RECORD` yields thousands
+  of one-line fragments, `HEADING` yields articles, `STREAM` yields one
+  document and scores the most tokens because only one first token goes
+  unscored. These produce materially different perplexities from the same
+  split, which is why the rule and a SHA-256 digest over the exact scored
+  text travel with every result.
+* **A matching dataset name does not make two perplexities comparable.** The
+  tokenizer, the context length, the stride, the selection limits and the
+  boundary rule all change which tokens are scored. Published WikiText
+  perplexities should not be compared against anything produced here unless
+  all of those match.
+
+**NF4 ignores a per-tensor request through its legacy path.** Passing
+`config=None` to the NF4 quantizer selects its own block-64 path, so a row
+labelled "per-tensor" built that way is block-64 in disguise and matches the
+group-64 row beside it. The benchmark drivers therefore pass an explicit
+per-tensor config rather than None. Anyone calling the quantizer directly
+should know that `None` is not per-tensor for NF4.
+
+**Granularity does not transfer across format families.** Group-64 beats
+per-tensor for the integer formats by a wide margin; for FP8 on this model
+it was *worse* (+1.94% against +0.13%), because FP8 carries its own exponent
+so a single scale wastes little while grouping adds per-group scale
+rounding. A group size chosen for INT4 should not be assumed good for FP8.
+
+**Reconstructed-weight execution is not quantized inference.** The candidate
+model holds dequantized weights in a floating-point dtype. No backend here computes in a quantized format, so no
+latency measured on that path is evidence of INT4 or FP8 acceleration, and
+the reports must not be read that way.
+
+**Metric chunking does not reduce the forward pass's peak memory.** Two
+different things are being bounded and only one of them is. Chunking bounds
+the *metric* temporaries: a 256-position chunk over a 151,936 vocabulary is
+148 MiB of log-probability intermediates instead of the whole tensor's worth.
+It does nothing about the logits tensor itself, which the model allocates in
+full before the analyzer is called — 74 MiB for 128 positions in float32, and
+1,187 MiB for 2,048. Reducing *that* needs either a model API that returns
+only the required positions or a smaller evaluation batch, neither of which
+this work provides.
+
+**Per-position scalars are retained by default.** Exact percentiles need
+them. The cost is 8 bytes per position against roughly 600 KiB per position
+of logits, so the trade is heavily favourable, but it is a retention and it
+scales with the number of positions: a million evaluated positions is 8 MB
+of retained scalars. `retain_per_position=False` and
+`retain_per_token=False` switch it off, at the cost of median and P95.
+
+**float64 accumulation is unavailable on MPS, and is refused rather than
+downgraded.** A sum of ten million squared logit differences in float32 stops
+growing once the running total is large enough that each new term is below
+one unit in the last place. On CPU the sums are float64 and this does not
+arise; on MPS there is no float64 at all, so the sums are float32 and the
+result says so in `accumulation_dtype`. Asking for float64 on MPS raises,
+because a result labelled float64 that was computed in float32 is worse than
+an error.
+
+**16-bit metric computation is refused outright.** float16's maximum is
+65,504 and a vocabulary-sized sum of squared differences exceeds it, so
+float16 and bfloat16 inputs are promoted to float32. The promotion is
+lossless and is reported in `dtype_policy`, but it means a metric computed
+from bfloat16 logits is not a bfloat16 measurement.
+
+**KL and JSD roundoff is clamped only within a tolerance.** Identical
+distributions produce a value on the order of the dtype's epsilon with either
+sign. Values within 1e-6 of zero are zeroed and counted in
+`roundoff_clamped_positions`; anything materially negative is reported
+unchanged, because it can only mean a defect and clamping it would hide one.
+
+**Non-finite logits are refused at evaluated positions and ignored at
+excluded ones.** A padded position's logits are whatever the model produced
+for a pad token and are never read, so they are not checked. At an evaluated
+position a NaN means the forward pass failed and every downstream metric
+would be meaningless, so it raises.
+
+**Non-overlapping windows do not score every token.** Each window boundary
+loses one eligible target: the first token of a block has no predecessor
+inside it. `WindowPlan.verify()` counts them as
+`missing_eligible_targets`, and a non-overlapping evaluation that claimed
+full coverage would be wrong. Overlapping mode with any stride below the
+context length scores every eligible target exactly once, which is asserted
+rather than assumed — at the cost of reprocessing, reported as
+`reprocessing_factor`.
+
+**Packed documents need attention isolation, not just target masking.**
+`BoundaryPolicy.CONTINUOUS_STREAM` concatenates documents and is correct
+only when cross-document prediction is genuinely wanted. Masking the
+boundary *targets* would still let a document attend to the previous one's
+tokens; preventing that needs a block-diagonal attention mask, which this
+work does not implement. The default is `INDEPENDENT`, which evaluates each
+document separately.
+
+**Perplexity is not comparable across tokenizers or protocols.** The number
+depends on the tokenization, the context length, the stride, the boundary
+policy and which positions were scored. `corpus_fingerprint` and the full
+window plan are reported so two figures can be checked for comparability
+before being compared; `compare()` marks a comparison incomparable when the
+token counts differ.
+
+**Perplexity measures fluency, not capability.** It is the geometric mean of
+the probability assigned to the actual next token. A model can improve its
+perplexity and get worse at instruction-following, reasoning or code. Nothing
+here establishes task performance.
+
+**No universal thresholds are offered.** There is no KL, JSD, top-1 or
+perplexity-degradation figure in this repository that is called acceptable.
+What counts as tolerable depends on the application, and inventing a number
+would give it an authority it has not earned.
+
+**Tie-breaking is deterministic but arbitrary.** `torch.topk`'s index order
+for tied logits is unspecified and differs between backends, so rankings use
+a stable descending sort, which means the lower token id wins. That is a
+fixed, documented rule rather than a principled one: with genuinely tied
+logits there is no correct answer, only a reproducible one.
+
+**CUDA is unverified for this work, as for the rest of the engine.** The
+evaluation modules are device-parametrized and will include CUDA when a CUDA
+device is present. None was, so no CUDA claim is made.
+
 ## Scope
 
 **Q11 is not implemented.** `ModelLoader` accepts a quantization policy and
@@ -261,3 +404,19 @@ needs a number calls `rope_theta_value`, which raises rather than returning
 **Real-model tests and benchmarks are opt-in.** They download roughly 1 GB.
 The exhaustive benchmark profile is documented but never launched
 automatically.
+
+## Phase 1.2.5 — Tokenizer Manager limits
+
+- T1–T4 cover loading, configuration, vocabulary, and special-token metadata.
+  T5–T15 remain pending. Model and request integration, sequence operations,
+  sampling masks, and generation termination are deferred.
+- The backend accessor is for integrations that treat the tokenizer as
+  read-only. Changing the backend vocabulary or special-token settings can
+  invalidate cached metadata. Frozen configuration does not make the backend
+  thread-safe.
+- Exact token lookup retains one vocabulary map plus a set of assigned IDs.
+  Embedding dimensions can include unused or padded indices. Future sampling
+  code must account for both the output dimension and assigned tokenizer IDs.
+- EOS-as-PAD is recorded in metadata during initialization. When PAD and EOS
+  share an ID, future attention masks must use sequence positions to preserve
+  genuine EOS positions.
