@@ -15,3 +15,13 @@ export function upstreamHeaders(): Record<string, string> {
 
 /** Largest request body the proxy will forward. Matches the engine's prompt limit. */
 export const MAX_BODY_BYTES = 256 * 1024;
+
+/** Server-only admin token for model downloads and switching. Never sent to the browser. */
+export function adminToken(): string | undefined {
+  return process.env.ENGINE_ADMIN_TOKEN || undefined;
+}
+
+/** Model control (download and switch) is off unless the operator turns it on. */
+export function modelControlAllowed(): boolean {
+  return process.env.ENGINE_ALLOW_MODEL_CONTROL === "1";
+}

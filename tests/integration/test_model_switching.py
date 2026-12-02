@@ -1,0 +1,121 @@
+"""Model catalog, downloads and in-place switching, against fake builders and a fake cache."""
+
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from custom_lllm_infereence_engine.serving import create_app
+from custom_lllm_infereence_engine.serving import models as models_module
+from tests.integration.test_serving_api import make_builder, settings, wait_until_ready
+from custom_lllm_infereence_engine.engine.tokenizer import TokenizerConfig, TokenizerManager
+from tests.fixtures.tiny_lm import write_byte_tokenizer
+
+TOKEN = "admin-test-token"
+
+
+@pytest.fixture(scope="module")
+def tokenizer(tmp_path_factory):
+    return TokenizerManager(TokenizerConfig(str(write_byte_tokenizer(tmp_path_factory.mktemp("switch_tok"))), local_files_only=True))
+
+
+@pytest.fixture
+def client(tokenizer, monkeypatch):
+    monkeypatch.setattr(models_module.ModelManager, "installed_ids", lambda self: {"tiny/model"})
+    app = create_app(settings(admin_token=TOKEN), builder=make_builder(tokenizer))
+    with TestClient(app) as test_client:
+        wait_until_ready(test_client)
+        yield test_client
+
+
+def wait_job(client, job_id, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        body = client.get(f"/admin/models/jobs/{job_id}").json()
+        if body["status"] != "running":
+            return body
+        time.sleep(0.05)
+    raise AssertionError("job did not finish")
+
+
+def auth():
+    return {"x-admin-token": TOKEN}
+
+
+class TestCatalog:
+
+    def test_catalog_marks_installed_and_active_models(self, client):
+        body = client.get("/v1/catalog").json()
+        assert body["active"] == "tiny/model"
+        names = {row["id"]: row for row in body["models"]}
+        assert "Qwen/Qwen2.5-0.5B-Instruct" in names
+        assert names["Qwen/Qwen2.5-0.5B-Instruct"]["installed"] is False
+
+    def test_invalid_model_ids_are_refused(self, client):
+        for bad in ["", "../etc/passwd", "a b", "x" * 200]:
+            response = client.post("/admin/models/download", json={"model_id": bad}, headers=auth())
+            assert response.status_code == 400, bad
+
+
+class TestAdminProtection:
+
+    def test_download_and_load_need_the_admin_token(self, client):
+        assert client.post("/admin/models/download", json={"model_id": "a/b"}).status_code == 401
+        assert client.post("/admin/models/load", json={"model_id": "a/b"}).status_code == 401
+
+    def test_job_status_is_readable_without_a_token(self, client):
+        assert client.get("/admin/models/jobs/does-not-exist").status_code == 404
+
+
+class TestDownloads:
+
+    def test_a_download_runs_as_a_job_and_reports_done(self, client, monkeypatch):
+        calls = []
+        monkeypatch.setattr(models_module, "snapshot_download", lambda **kwargs: calls.append(kwargs["repo_id"]) or "/fake/path")
+        response = client.post("/admin/models/download", json={"model_id": "Qwen/Qwen2.5-0.5B-Instruct"}, headers=auth())
+        assert response.status_code == 202
+        job = wait_job(client, response.json()["job_id"])
+        assert job["status"] == "done" and job["kind"] == "download"
+        assert calls == ["Qwen/Qwen2.5-0.5B-Instruct"]
+
+    def test_a_failed_download_reports_the_error(self, client, monkeypatch):
+        def boom(**kwargs):
+            raise OSError("network unreachable")
+
+        monkeypatch.setattr(models_module, "snapshot_download", boom)
+        job_id = client.post("/admin/models/download", json={"model_id": "a/b"}, headers=auth()).json()["job_id"]
+        job = wait_job(client, job_id)
+        assert job["status"] == "failed" and "network unreachable" in job["error"]
+
+
+class TestSwitching:
+
+    def test_loading_another_model_swaps_the_engine(self, client, tokenizer):
+        response = client.post("/admin/models/load", json={"model_id": "other/model"}, headers=auth())
+        assert response.status_code == 202
+        job = wait_job(client, response.json()["job_id"])
+        assert job["status"] == "done", job
+        assert client.get("/v1/catalog").json()["active"] == "other/model"
+        assert client.get("/v1/models").json()["data"][0]["id"] == "other/model"
+        completion = client.post("/v1/completions", json={"prompt": "after switch", "max_tokens": 2})
+        assert completion.status_code == 200
+
+    def test_a_failed_load_keeps_the_previous_model(self, tokenizer, monkeypatch):
+        monkeypatch.setattr(models_module.ModelManager, "installed_ids", lambda self: set())
+        good = make_builder(tokenizer)
+
+        def builder(cfg):
+            if cfg.model_id == "broken/model":
+                raise RuntimeError("checkpoint is corrupt")
+            return good(cfg)
+
+        app = create_app(settings(admin_token=TOKEN), builder=builder)
+        with TestClient(app) as test_client:
+            wait_until_ready(test_client)
+            job_id = test_client.post("/admin/models/load", json={"model_id": "broken/model"}, headers=auth()).json()["job_id"]
+            job = wait_job(test_client, job_id)
+            assert job["status"] == "failed" and "checkpoint is corrupt" in job["error"]
+            body = test_client.get("/v1/catalog").json()
+            assert body["active"] == "tiny/model"
+            assert "checkpoint is corrupt" in (body["last_error"] or "")
+            assert test_client.post("/v1/completions", json={"prompt": "still up", "max_tokens": 2}).status_code == 200

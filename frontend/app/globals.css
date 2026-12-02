@@ -119,3 +119,42 @@ select:focus-visible {
   color: var(--danger);
   margin-top: 0.5rem;
 }
+
+.table-wrap {
+  overflow-x: auto;
+  margin-top: 1rem;
+}
+
+table.models {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+table.models th,
+table.models td {
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  padding: 0.5rem;
+  vertical-align: top;
+}
+
+.badge {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.badge.warn {
+  color: var(--danger);
+}
+
+.actions-cell button {
+  margin-right: 0.4rem;
+  margin-bottom: 0.25rem;
+  padding: 0.25rem 0.6rem;
+}

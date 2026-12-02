@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ApiClientError, type GenerationParams, generate, listModels, type ModelInfo } from "@/lib/client";
 import { generationReducer, initialState, isBusy, type Status } from "@/lib/generation-state";
@@ -118,6 +119,9 @@ export default function Page() {
   return (
     <main>
       <h1>Inference console</h1>
+      <p>
+        <Link href="/models">Models: browse, download and switch →</Link>
+      </p>
 
       <label htmlFor="prompt">Prompt</label>
       <textarea

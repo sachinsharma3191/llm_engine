@@ -42,6 +42,7 @@ services:
       ENGINE_MAX_WAITING: ${ENGINE_MAX_WAITING:-64}
       ENGINE_MAX_CONCURRENT: ${ENGINE_MAX_CONCURRENT:-32}
       ENGINE_DEADLINE_SECONDS: ${ENGINE_DEADLINE_SECONDS:-120}
+      ENGINE_ADMIN_TOKEN: ${ENGINE_ADMIN_TOKEN:-}
     ports:
       - "${ENGINE_PORT:-8000}:8000"
     volumes:
@@ -60,6 +61,9 @@ services:
     image: custom-lllm-engine-frontend:local
     environment:
       ENGINE_API_URL: http://backend:8000
+      # Server-side only: the console uses this to act for the operator on model control.
+      ENGINE_ADMIN_TOKEN: ${ENGINE_ADMIN_TOKEN:-}
+      ENGINE_ALLOW_MODEL_CONTROL: ${ENGINE_ALLOW_MODEL_CONTROL:-1}
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
     depends_on:

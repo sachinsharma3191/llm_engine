@@ -77,7 +77,7 @@ def create_app(
 
         builder = build_default_bundle
 
-    state: dict = {"runtime": None, "semaphore": None, "startup_error": None}
+    state: dict = {"runtime": None, "semaphore": None, "startup_error": None, "switching": False}
 
     async def load() -> None:
         """Build the engine in the background so health endpoints answer while it loads."""
@@ -114,11 +114,100 @@ def create_app(
 
     def runtime() -> EngineRuntime:
         current = state["runtime"]
+        if state["switching"]:
+            raise ApiError(503, "switching_model", "the model is being switched; retry shortly")
         if current is None:
             raise ApiError(
                 503, "not_ready", state["startup_error"] or "engine is starting"
             )
         return current
+
+    def release() -> None:
+        """Drain and stop the running engine. New requests get 503 until the next install."""
+        state["switching"] = True
+        old = state["runtime"]
+        state["runtime"] = None
+        if old is not None:
+            old.call(old.bundle.service.drain).result(timeout=600)
+            old.stop()
+
+    def install(bundle) -> None:
+        state["runtime"] = EngineRuntime(bundle)
+        state["semaphore"] = asyncio.Semaphore(settings.max_concurrent_requests)
+
+    def finish() -> None:
+        state["switching"] = False
+
+    def active_model() -> str | None:
+        current = state["runtime"]
+        return current.bundle.model_id if current is not None else None
+
+    from .models import ModelManager, ModelRequestError
+
+    manager = ModelManager(
+        settings,
+        builder,
+        install=install,
+        release=release,
+        active=active_model,
+        finish=finish,
+    )
+    state["manager"] = manager
+
+    @app.get("/v1/catalog")
+    async def catalog():
+        current = state["runtime"]
+        active = current.bundle.model_id if current else None
+        return {
+            "active": active,
+            "loading": manager.loading,
+            "last_error": manager.last_error,
+            "models": manager.catalog(active),
+        }
+
+    @app.post("/admin/models/download")
+    async def download_model(request: Request):
+        admin_guard(request.headers.get("x-admin-token"))
+        body = await request.json()
+        try:
+            job = manager.download((body or {}).get("model_id", ""))
+        except ModelRequestError as exc:
+            raise ApiError(400, "invalid_request", str(exc)) from exc
+        return JSONResponse(
+            {"job_id": job.job_id, "status": job.status, "model_id": job.model_id},
+            status_code=202,
+        )
+
+    @app.post("/admin/models/load")
+    async def load_model(request: Request):
+        admin_guard(request.headers.get("x-admin-token"))
+        body = await request.json()
+        try:
+            job = manager.load((body or {}).get("model_id", ""))
+        except ModelRequestError as exc:
+            conflict = "already loading" in str(exc)
+            raise ApiError(
+                409 if conflict else 400,
+                "conflict" if conflict else "invalid_request",
+                str(exc),
+            ) from exc
+        return JSONResponse(
+            {"job_id": job.job_id, "status": job.status, "model_id": job.model_id},
+            status_code=202,
+        )
+
+    @app.get("/admin/models/jobs/{job_id}")
+    async def job_status(job_id: str):
+        job = manager.job(job_id)
+        if job is None:
+            raise ApiError(404, "not_found", "unknown job")
+        return {
+            "job_id": job.job_id,
+            "kind": job.kind,
+            "model_id": job.model_id,
+            "status": job.status,
+            "error": job.error,
+        }
 
     @app.get("/health/live")
     async def live():
