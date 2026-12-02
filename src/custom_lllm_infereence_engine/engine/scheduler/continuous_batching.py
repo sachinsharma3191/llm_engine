@@ -165,6 +165,22 @@ class ContinuousBatchingScheduler:
         self._finish(row, FinishReason.CANCELLED)
         return True
 
+    def is_active(self, request_id: str) -> bool:
+        return request_id in self._active
+
+    def is_waiting(self, request_id: str) -> bool:
+        return any(row.request_id == request_id for row in self._queue)
+
+    def queue_depth(self) -> int:
+        return len(self._queue)
+
+    def forget(self, request_id: str) -> None:
+        """Drop a terminal request's record so the same ID can be submitted again (retry)."""
+        if request_id in self._active or self.is_waiting(request_id):
+            raise ValueError(f"{request_id} is still in flight")
+        self.results.pop(request_id, None)
+        self._known.discard(request_id)
+
     def has_work(self) -> bool:
         return bool(self._active) or len(self._queue) > 0
 
@@ -220,7 +236,7 @@ class ContinuousBatchingScheduler:
         except Exception as exc:  # noqa: BLE001 - fail the rows in this batch only
             for row, _ in ready:
                 row.prepared = False
-                self._fail(row, f"{type(exc).__name__}: {exc}")
+                self._fail(row, f"{type(exc).__name__}: {exc}", events)
             return events
 
         self.stats.batch_sizes.append(len(ready))
@@ -274,7 +290,7 @@ class ContinuousBatchingScheduler:
                 if len(self._active) <= 1 and not any(
                     other.prepared for other in self._active.values()
                 ):
-                    self._fail(row, "KV cache is too small for this request")
+                    self._fail(row, "KV cache is too small for this request", events)
                 else:
                     self._preempt(row)
                 return False
@@ -314,13 +330,17 @@ class ContinuousBatchingScheduler:
         self._finish(row, reason)
         events.append(FinishEvent(row.request_id, reason))
 
-    def _fail(self, row: _Row, message: str) -> None:
+    def _fail(
+        self, row: _Row, message: str, events: list[StepEvent] | None = None
+    ) -> None:
         if self._kv.has_sequence(row.request_id):
             self._kv.release(row.request_id)
         self._active.pop(row.request_id, None)
         row.state.mark_failed(message)
         self.stats.failed += 1
         self._finish(row, FinishReason.FAILED)
+        if events is not None:
+            events.append(FinishEvent(row.request_id, FinishReason.FAILED))
 
     def _finish(self, row: _Row, reason: FinishReason) -> None:
         if reason is FinishReason.CANCELLED:

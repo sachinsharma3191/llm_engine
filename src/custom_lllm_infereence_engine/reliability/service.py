@@ -1,0 +1,313 @@
+"""Reliable front for the scheduler: deadlines, drain, restart, retries and metrics.
+
+The service is the only caller of the scheduler, so it owns every request
+from submission to one terminal event. A deadline turns a request into a
+``TIMEOUT`` outcome and releases its KV blocks. Drain stops new work and runs
+the existing work to completion or to a drain deadline. A restart cancels
+in-flight work and releases every block before the new scheduler accepts
+anything.
+"""
+
+import dataclasses
+from dataclasses import dataclass, field
+
+from custom_lllm_infereence_engine.engine.runtime.engine import FinishReason
+from custom_lllm_infereence_engine.engine.runtime.request import InferenceRequest
+from custom_lllm_infereence_engine.engine.scheduler import FinishEvent, QueueFullError
+from custom_lllm_infereence_engine.observability import EventLog, Registry
+
+from .health import HealthState, liveness, readiness
+from .retry import RetryPolicy
+
+
+class NotAcceptingError(RuntimeError):
+    """The service is draining, stopped or starting and is not taking new requests."""
+
+
+@dataclass(frozen=True)
+class ServiceConfig:
+    default_deadline_seconds: float | None = None
+    stall_seconds: float = 30.0
+    drain_timeout_seconds: float = 30.0
+    max_attempts: int = 2
+
+
+@dataclass
+class _Tracked:
+    request: InferenceRequest
+    seed: int | None
+    deadline_at: float | None
+    submitted_at: float
+    attempt: int = 1
+
+
+@dataclass
+class TerminalCounts:
+    by_reason: dict[str, int] = field(default_factory=dict)
+
+    def add(self, reason: str) -> None:
+        self.by_reason[reason] = self.by_reason.get(reason, 0) + 1
+
+
+class ReliableService:
+
+    LATENCY_BUCKETS = (0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 30.0)
+
+    def __init__(
+        self,
+        scheduler,
+        *,
+        clock,
+        config: ServiceConfig | None = None,
+        registry: Registry | None = None,
+        log: EventLog | None = None,
+        retry: RetryPolicy | None = None,
+    ) -> None:
+        self._scheduler = scheduler
+        self._clock = clock
+        self._config = config or ServiceConfig()
+        self._retry = retry or RetryPolicy(self._config.max_attempts)
+        self._log = log or EventLog()
+        self._state = HealthState.STARTING
+        self._tracked: dict[str, _Tracked] = {}
+        self._terminal: set[str] = set()
+        self._last_progress = clock()
+        self._drain_started: float | None = None
+        self.terminals = TerminalCounts()
+        self.registry = registry or Registry()
+        self._requests = self.registry.counter(
+            "engine_requests_total", "Requests by terminal outcome", ("outcome",)
+        )
+        self._rejected = self.registry.counter(
+            "engine_rejected_total", "Requests refused at submission", ("reason",)
+        )
+        self._errors = self.registry.counter(
+            "engine_errors_total", "Failures by kind", ("kind",)
+        )
+        self._retries = self.registry.counter(
+            "engine_retries_total", "Retries of transient failures", ("reason",)
+        )
+        self._queue_depth = self.registry.gauge(
+            "engine_queue_depth", "Requests waiting for admission"
+        )
+        self._active = self.registry.gauge(
+            "engine_active_requests", "Requests holding KV state"
+        )
+        self._kv_active = self.registry.gauge(
+            "engine_kv_blocks_active", "KV blocks pinned by live sequences"
+        )
+        self._kv_cached = self.registry.gauge(
+            "engine_kv_blocks_cached", "Reclaimable prefix-cache blocks"
+        )
+        self._latency = self.registry.histogram(
+            "engine_request_seconds",
+            "End-to-end request latency",
+            self.LATENCY_BUCKETS,
+            ("outcome",),
+        )
+
+    # ------------------------------------------------------------------
+    # Admission
+    # ------------------------------------------------------------------
+
+    @property
+    def state(self) -> HealthState:
+        return self._state
+
+    def submit(
+        self,
+        request: InferenceRequest,
+        *,
+        seed: int | None = None,
+        deadline_seconds: float | None = None,
+    ) -> None:
+        if self._state is not HealthState.READY:
+            self._rejected.inc(reason="not_accepting")
+            raise NotAcceptingError(f"service is {self._state.value}")
+        try:
+            self._scheduler.submit(request, seed=seed)
+        except QueueFullError:
+            self._rejected.inc(reason="queue_full")
+            raise
+        except (ValueError, TypeError):
+            self._rejected.inc(reason="invalid")
+            raise
+        now = self._clock()
+        budget = (
+            deadline_seconds
+            if deadline_seconds is not None
+            else self._config.default_deadline_seconds
+        )
+        self._tracked[request.request_id] = _Tracked(
+            request=request,
+            seed=seed,
+            deadline_at=None if budget is None else now + budget,
+            submitted_at=now,
+        )
+        self._log.event(
+            "accepted", request_id=request.request_id, prompt=request.prompt
+        )
+        self._refresh_gauges()
+
+    def cancel(self, request_id: str) -> bool:
+        if not self._scheduler.cancel(request_id):
+            return False
+        self._finalize(request_id, FinishReason.CANCELLED)
+        return True
+
+    # ------------------------------------------------------------------
+    # Iteration
+    # ------------------------------------------------------------------
+
+    def step(self) -> list:
+        now = self._clock()
+        self._expire_deadlines(now)
+        events = list(self._scheduler.step())
+        self._last_progress = self._clock()
+        for event in events:
+            if isinstance(event, FinishEvent):
+                self._on_finish(event)
+        self._refresh_gauges()
+        return events
+
+    def run_until_idle(self, max_steps: int = 100_000) -> None:
+        for _ in range(max_steps):
+            if not self._scheduler.has_work():
+                return
+            self.step()
+        raise RuntimeError("service did not reach idle within the step budget")
+
+    def _on_finish(self, event: FinishEvent) -> None:
+        rid = event.request_id
+        result = self._scheduler.results[rid]
+        if event.reason is FinishReason.FAILED:
+            tracked = self._tracked.get(rid)
+            emitted = len(result.generated_token_ids)
+            if tracked and self._retry.should_retry(
+                error=result.state.error,
+                attempt=tracked.attempt,
+                tokens_emitted=emitted,
+            ):
+                self._errors.inc(kind="transient")
+                self._retries.inc(reason="retried")
+                self._scheduler.forget(rid)
+                tracked.attempt += 1
+                self._scheduler.submit(tracked.request, seed=tracked.seed)
+                self._log.event("retry", request_id=rid, attempt=tracked.attempt)
+                return
+            self._errors.inc(kind="permanent")
+        self._terminate(rid, event.reason)
+
+    def _expire_deadlines(self, now: float) -> None:
+        for rid, tracked in list(self._tracked.items()):
+            if (
+                tracked.deadline_at is not None
+                and now >= tracked.deadline_at
+                and rid not in self._terminal
+            ):
+                self._scheduler.cancel(rid)
+                self._finalize(rid, FinishReason.TIMEOUT)
+
+    def _finalize(self, rid: str, reason: FinishReason) -> None:
+        """Replace the scheduler's cancelled result with the real reason, then record it."""
+        result = self._scheduler.results.get(rid)
+        if result is not None and result.finish_reason is not reason:
+            self._scheduler.results[rid] = dataclasses.replace(
+                result, finish_reason=reason
+            )
+        self._terminate(rid, reason)
+
+    def _terminate(self, rid: str, reason: FinishReason) -> None:
+        if rid in self._terminal:
+            raise RuntimeError(f"second terminal event for {rid}")
+        self._terminal.add(rid)
+        tracked = self._tracked.pop(rid, None)
+        outcome = {
+            FinishReason.EOS: "completed",
+            FinishReason.LENGTH: "completed",
+            FinishReason.CANCELLED: "cancelled",
+            FinishReason.TIMEOUT: "timeout",
+            FinishReason.FAILED: "failed",
+        }[reason]
+        self._requests.inc(outcome=outcome)
+        self.terminals.add(reason.value)
+        if tracked is not None:
+            self._latency.observe(self._clock() - tracked.submitted_at, outcome=outcome)
+        self._log.event(
+            "terminal", request_id=rid, reason=reason.value, outcome=outcome
+        )
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+
+    def drain(self) -> dict:
+        """Stop accepting work and run what is in flight. Remaining work is cancelled at the deadline."""
+        self._state = HealthState.DRAINING
+        self._drain_started = self._clock()
+        self._log.event("drain_started", in_flight=len(self._tracked))
+        while self._scheduler.has_work():
+            if (
+                self._clock() - self._drain_started
+                >= self._config.drain_timeout_seconds
+            ):
+                for rid in list(self._tracked):
+                    if self._scheduler.cancel(rid):
+                        self._finalize(rid, FinishReason.TIMEOUT)
+                break
+            self.step()
+        self._state = HealthState.STOPPED
+        self._refresh_gauges()
+        self._log.event("drain_finished")
+        return {"state": self._state.value, "in_flight": len(self._tracked)}
+
+    def resume(self) -> None:
+        if self._state is HealthState.DRAINING:
+            raise RuntimeError("cannot resume while draining")
+        self._state = HealthState.READY
+
+    def restart(self, scheduler) -> None:
+        """Cancel everything in flight, release its blocks, and start on a fresh scheduler."""
+        for rid in list(self._tracked):
+            if self._scheduler.cancel(rid):
+                self._finalize(rid, FinishReason.CANCELLED)
+        self._scheduler = scheduler
+        self._tracked.clear()
+        self._state = HealthState.READY
+        self._last_progress = self._clock()
+        self._log.event("restarted")
+
+    def start(self) -> None:
+        if self._state is HealthState.STARTING:
+            self._state = HealthState.READY
+
+    # ------------------------------------------------------------------
+    # Health and gauges
+    # ------------------------------------------------------------------
+
+    def health(self) -> dict:
+        ready, reasons = readiness(
+            self._state,
+            queue_depth=self._scheduler.queue_depth(),
+            max_waiting=self._scheduler._policy.max_waiting,
+        )
+        live, live_reason = liveness(
+            has_work=self._scheduler.has_work(),
+            last_progress=self._last_progress,
+            now=self._clock(),
+            stall_seconds=self._config.stall_seconds,
+        )
+        return {
+            "state": self._state.value,
+            "ready": ready,
+            "reasons": reasons,
+            "live": live,
+            "live_reason": live_reason,
+        }
+
+    def _refresh_gauges(self) -> None:
+        kv = self._scheduler._kv.allocator.counts()
+        self._queue_depth.set(self._scheduler.queue_depth())
+        self._active.set(len(self._tracked) - self._scheduler.queue_depth())
+        self._kv_active.set(kv["active"])
+        self._kv_cached.set(kv["cached"])

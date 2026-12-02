@@ -51,6 +51,7 @@ class FinishReason(StrEnum):
     LENGTH = "length"
     CANCELLED = "cancelled"
     FAILED = "failed"
+    TIMEOUT = "timeout"
 
 
 @dataclass(frozen=True)
