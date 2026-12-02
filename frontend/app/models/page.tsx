@@ -2,24 +2,23 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type Catalog, type CatalogModel, fetchCatalog, jobStatus, startJob } from "@/lib/catalog";
+import {
+  type Catalog,
+  type CatalogModel,
+  fetchCatalog,
+  formatBytes,
+  percentOf,
+  startJob,
+} from "@/lib/catalog";
 
-interface Tracked {
-  kind: "download" | "load";
-  jobId: string;
-  status: "running" | "done" | "failed";
-  progress: number | null;
-  error: string | null;
-}
-
-const POLL_MS = 2000;
+const POLL_MS = 1000;
 
 export default function ModelsPage() {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tracked, setTracked] = useState<Record<string, Tracked>>({});
-  const [custom, setCustom] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [custom, setCustom] = useState("");
+  const [pending, setPending] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const refresh = useCallback(async () => {
@@ -35,59 +34,59 @@ export default function ModelsPage() {
     void refresh();
   }, [refresh]);
 
-  // Poll only while something is in flight, so an idle page makes no requests.
-  const running = Object.values(tracked).some((t) => t.status === "running") || Boolean(catalog?.loading);
+  // Poll once a second while something is downloading or switching; idle pages make no requests.
+  const active = Boolean(catalog?.loading) || (catalog?.models.some((m) => m.download) ?? false);
   useEffect(() => {
-    if (!running) return;
-    timer.current = setInterval(async () => {
-      const pending = Object.entries(tracked).filter(([, t]) => t.status === "running");
-      let finished = false;
-      const next = { ...tracked };
-      for (const [modelId, t] of pending) {
-        try {
-          const job = await jobStatus(t.jobId);
-          if (job.status !== "running") {
-            next[modelId] = { ...t, status: job.status, progress: job.progress, error: job.error };
-            finished = true;
-          }
-        } catch {
-          // A transient poll failure is retried on the next tick.
-        }
-      }
-      setTracked(next);
-      if (finished || (catalog && catalog.loading)) await refresh();
-    }, POLL_MS);
+    if (!active) return;
+    timer.current = setInterval(() => void refresh(), POLL_MS);
     return () => {
       if (timer.current) clearInterval(timer.current);
     };
-  }, [running, tracked, catalog, refresh]);
+  }, [active, refresh]);
 
   async function act(kind: "download" | "load", modelId: string) {
     setNotice(null);
+    setPending(modelId);
     try {
-      const jobId = await startJob(kind, modelId);
-      setTracked((prev) => ({ ...prev, [modelId]: { kind, jobId, status: "running", progress: 0, error: null } }));
-      setNotice(kind === "download" ? `Downloading ${modelId}…` : `Switching to ${modelId}. Requests pause briefly.`);
+      await startJob(kind, modelId);
+      setNotice(kind === "download" ? `Download started: ${modelId}` : `Switching to ${modelId}…`);
+      await refresh();
     } catch (problem) {
       setNotice(problem instanceof Error ? problem.message : "the request failed");
+    } finally {
+      setPending(null);
     }
   }
 
-  const busy = running;
-  const statusOf = (model: CatalogModel): string => {
-    const job = tracked[model.id];
-    if (job?.status === "running") {
-      if (job.kind === "download") {
-        const percent = job.progress === null ? "" : ` ${Math.round(job.progress * 100)}%`;
-        return `downloading…${percent}`;
-      }
-      return "switching…";
+  // Switching is blocked only while a switch is running. Downloads never block it.
+  const switching = Boolean(catalog?.loading);
+
+  function statusCell(model: CatalogModel) {
+    if (model.download) {
+      const percent = percentOf(model.download);
+      const total = model.download.total_bytes;
+      const done = formatBytes(model.download.downloaded_bytes);
+      return (
+        <div className="progress-cell">
+          <div className="progress-line">
+            <strong>{percent === null ? "downloading" : `${percent}%`}</strong>
+            <span className="muted">
+              {total ? `${done} of ${formatBytes(total)}` : `${done} so far`}
+            </span>
+          </div>
+          <progress
+            className="progress-bar"
+            aria-label={`Download progress for ${model.id}`}
+            max={100}
+            value={percent ?? undefined}
+          />
+        </div>
+      );
     }
-    if (job?.status === "failed") return `failed: ${job.error ?? "unknown error"}`;
-    if (model.active) return "active";
-    if (model.installed) return "installed";
-    return "not downloaded";
-  };
+    if (model.active) return <span className="badge ok">active</span>;
+    if (model.installed) return <span className="badge">installed</span>;
+    return <span className="muted">not downloaded</span>;
+  }
 
   return (
     <main>
@@ -96,10 +95,11 @@ export default function ModelsPage() {
       </p>
       <h1>Models</h1>
       <p className="status">
-        Downloads come from the Hugging Face Hub. Switching loads the model into the running engine. Only one model
-        runs at a time. Active model: <strong>{catalog?.active ?? "…"}</strong>
+        Downloads come from the Hugging Face Hub. Switching loads a model into the running engine; one model runs
+        at a time. Active model: <strong>{catalog?.active ?? "…"}</strong>
+        {switching ? <span className="badge warn">switching to {catalog?.loading}…</span> : null}
       </p>
-      {catalog?.last_error ? <div className="error" role="alert">Last load failed: {catalog.last_error}</div> : null}
+      {catalog?.last_error ? <div className="error" role="alert">Last switch failed: {catalog.last_error}</div> : null}
       {error ? <div className="error" role="alert">{error}</div> : null}
       {notice ? <div className="status" role="status">{notice}</div> : null}
 
@@ -110,7 +110,6 @@ export default function ModelsPage() {
               <th>Model</th>
               <th>Params (B)</th>
               <th>Type</th>
-              <th>Notes</th>
               <th>Status</th>
               <th>Actions</th>
             </tr>
@@ -122,18 +121,28 @@ export default function ModelsPage() {
                   <code>{model.id}</code>
                   {model.tested ? <span className="badge">tested</span> : null}
                   {model.gated ? <span className="badge warn">gated: needs HF_TOKEN</span> : null}
+                  {model.note ? <div className="muted small">{model.note}</div> : null}
                 </td>
                 <td>{model.params_billion}</td>
                 <td>{model.chat ? "chat" : "base"}</td>
-                <td>{model.note}</td>
-                <td>{statusOf(model)}</td>
+                <td className="status-cell">{statusCell(model)}</td>
                 <td className="actions-cell">
-                  {!model.installed ? (
-                    <button type="button" className="secondary" disabled={busy} onClick={() => void act("download", model.id)}>
+                  {!model.installed && !model.download ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={pending === model.id}
+                      onClick={() => void act("download", model.id)}
+                    >
                       Download
                     </button>
                   ) : null}
-                  <button type="button" disabled={busy || model.active} onClick={() => void act("load", model.id)}>
+                  <button
+                    type="button"
+                    disabled={switching || model.active || pending === model.id || model.download !== null}
+                    onClick={() => void act("load", model.id)}
+                    title={model.download ? "finish the download first" : undefined}
+                  >
                     Use
                   </button>
                 </td>
@@ -144,7 +153,7 @@ export default function ModelsPage() {
       </div>
 
       <h2>Other Hub model</h2>
-      <p className="status">Any text-generation repo on the Hub that uses a supported architecture, such as Llama, Qwen2, Qwen3, Mistral or Phi-3.</p>
+      <p className="status">Any text-generation repo on the Hub with a supported architecture, such as Llama, Qwen2, Qwen3, Mistral or Phi-3.</p>
       <div className="actions">
         <input
           aria-label="Hub model id"
@@ -152,10 +161,10 @@ export default function ModelsPage() {
           value={custom}
           onChange={(event) => setCustom(event.target.value)}
         />
-        <button type="button" className="secondary" disabled={busy || custom.trim() === ""} onClick={() => void act("download", custom.trim())}>
+        <button type="button" className="secondary" disabled={custom.trim() === ""} onClick={() => void act("download", custom.trim())}>
           Download
         </button>
-        <button type="button" disabled={busy || custom.trim() === ""} onClick={() => void act("load", custom.trim())}>
+        <button type="button" disabled={switching || custom.trim() === ""} onClick={() => void act("load", custom.trim())}>
           Use
         </button>
       </div>

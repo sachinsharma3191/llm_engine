@@ -12,8 +12,10 @@ import re
 import threading
 import time
 from dataclasses import replace
+from pathlib import Path
 
 from huggingface_hub import HfApi, scan_cache_dir, snapshot_download
+from huggingface_hub.constants import HF_HUB_CACHE
 
 from .catalog import CATALOG
 
@@ -29,7 +31,7 @@ ALLOW = [
     "vocab*",
     "*.model",
 ]
-PROGRESS_SECONDS = 2.0
+PROGRESS_SECONDS = 1.0
 
 
 class ModelRequestError(ValueError):
@@ -59,14 +61,17 @@ def expected_bytes(model_id: str) -> int | None:
     return total or None
 
 
-def cached_bytes(model_id: str) -> int:
+def blob_bytes(model_id: str) -> int:
+    """Bytes on disk for a repo's blobs, including files still downloading (``.incomplete``).
+
+    The cache's own size figure leaves out partial files, so a large download would
+    read as 0% until each file finished. Summing the blob folder shows real progress.
+    """
+    folder = Path(HF_HUB_CACHE) / f"models--{model_id.replace('/', '--')}" / "blobs"
     try:
-        for repo in scan_cache_dir().repos:
-            if repo.repo_type == "model" and repo.repo_id == model_id:
-                return repo.size_on_disk
-    except Exception:  # noqa: BLE001
+        return sum(entry.stat().st_size for entry in folder.iterdir() if entry.is_file())
+    except OSError:
         return 0
-    return 0
 
 
 class ModelManager:
@@ -85,6 +90,7 @@ class ModelManager:
         self._active = active
         self._finish = finish
         self._lock = threading.Lock()
+        self._totals: dict[str, int] = {}
         self.loading: str | None = None
         self.last_error: str | None = None
 
@@ -104,6 +110,10 @@ class ModelManager:
 
     def catalog(self, active: str | None) -> list[dict]:
         installed = self.installed_ids()
+        progress = {}
+        for job in self._store.list_jobs(status="running"):
+            if job["kind"] == "download":
+                progress[job["model_id"]] = self.download_progress(job["model_id"])
         return [
             {
                 "id": entry.model_id,
@@ -115,6 +125,7 @@ class ModelManager:
                 "note": entry.note,
                 "installed": entry.model_id in installed,
                 "active": entry.model_id == active,
+                "download": progress.get(entry.model_id),
             }
             for entry in CATALOG
         ]
@@ -149,21 +160,39 @@ class ModelManager:
         ).start()
         return job
 
+    def download_progress(self, model_id: str) -> dict | None:
+        """Live progress for a model whose download is running, or None."""
+        running = [
+            job
+            for job in self._store.list_jobs(status="running")
+            if job["kind"] == "download" and job["model_id"] == model_id
+        ]
+        if not running:
+            return None
+        total = self._totals.get(model_id)
+        downloaded = blob_bytes(model_id)
+        return {
+            "downloaded_bytes": downloaded,
+            "total_bytes": total,
+            "progress": min(0.99, downloaded / total) if total else None,
+        }
+
     def download(self, model_id: str) -> dict:
         model_id = validate_model_id(model_id)
         job = self._store.create_job("download", model_id)
-        total = {"bytes": None}
 
         def work(job_id: str) -> None:
-            total["bytes"] = expected_bytes(model_id)
+            total = expected_bytes(model_id)
+            if total:
+                self._totals[model_id] = total
             done = threading.Event()
 
             def monitor() -> None:
                 while not done.wait(PROGRESS_SECONDS):
-                    if total["bytes"]:
+                    if total:
                         self._store.update_job(
                             job_id,
-                            progress=min(0.99, cached_bytes(model_id) / total["bytes"]),
+                            progress=min(0.99, blob_bytes(model_id) / total),
                         )
 
             watcher = threading.Thread(target=monitor, daemon=True)

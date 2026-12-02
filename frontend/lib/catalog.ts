@@ -10,6 +10,13 @@ export interface CatalogModel {
   note: string;
   installed: boolean;
   active: boolean;
+  download: DownloadProgress | null;
+}
+
+export interface DownloadProgress {
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  progress: number | null;
 }
 
 export interface Catalog {
@@ -57,4 +64,23 @@ export async function jobStatus(jobId: string): Promise<JobStatus> {
   const response = await fetch(`/api/jobs/${jobId}`, { cache: "no-store" });
   if (!response.ok) throw await failure(response);
   return (await response.json()) as JobStatus;
+}
+
+/** Human-readable size: 512 B, 37.2 MB, 14.5 GB. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
+}
+
+/** Percent for display, or null when the total is unknown. */
+export function percentOf(progress: DownloadProgress | null): number | null {
+  if (!progress || progress.progress === null) return null;
+  return Math.min(99, Math.floor(progress.progress * 100));
 }

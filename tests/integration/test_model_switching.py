@@ -160,3 +160,26 @@ class TestSwitching:
                 ).status_code
                 == 200
             )
+
+
+class TestLiveDownloadProgress:
+
+    def test_a_running_download_is_visible_in_the_catalog_with_bytes(self, client, monkeypatch):
+        listed = "Qwen/Qwen2.5-0.5B-Instruct"
+        monkeypatch.setattr(models_module, "blob_bytes", lambda model_id: 500 if model_id == listed else 0)
+        manager = client.app.state.engine["manager"]
+        job = manager._store.create_job("download", listed)
+        try:
+            row = next(m for m in client.get("/v1/catalog").json()["models"] if m["id"] == listed)
+            assert row["download"]["downloaded_bytes"] == 500
+            assert row["download"]["progress"] is None  # total unknown: bytes only, no fake percentage
+        finally:
+            manager._store.update_job(job["id"], status="done", finished=time.time())
+
+    def test_blob_bytes_counts_partial_files(self, tmp_path, monkeypatch):
+        blobs = tmp_path / "models--owner--big" / "blobs"
+        blobs.mkdir(parents=True)
+        (blobs / "done").write_bytes(b"x" * 100)
+        (blobs / "partial.incomplete").write_bytes(b"x" * 250)
+        monkeypatch.setattr(models_module, "HF_HUB_CACHE", str(tmp_path))
+        assert models_module.blob_bytes("owner/big") == 350

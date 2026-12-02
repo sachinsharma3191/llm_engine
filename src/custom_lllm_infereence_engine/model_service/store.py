@@ -70,6 +70,13 @@ class _BaseStore:
     def get_job(self, job_id: str) -> dict | None:
         return self._one("SELECT * FROM jobs WHERE id = ?", (job_id,))
 
+    def list_jobs(self, status: str | None = None, limit: int = 50) -> list[dict]:
+        if status is None:
+            return self._query("SELECT * FROM jobs ORDER BY created DESC LIMIT ?", (limit,))
+        return self._query(
+            "SELECT * FROM jobs WHERE status = ? ORDER BY created DESC LIMIT ?", (status, limit)
+        )
+
     def set_state(self, key: str, value: str) -> None:
         self._query(
             "INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
