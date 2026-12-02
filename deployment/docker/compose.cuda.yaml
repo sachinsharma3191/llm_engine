@@ -1,0 +1,14 @@
+# NVIDIA overlay. Requires the NVIDIA Container Toolkit on the host.
+# Not verified here: no CUDA device was available when this was written.
+services:
+  backend:
+    environment:
+      ENGINE_DEVICE: cuda
+      ENGINE_DTYPE: float16
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

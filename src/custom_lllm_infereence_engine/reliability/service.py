@@ -256,6 +256,9 @@ class ReliableService:
         self._state = HealthState.DRAINING
         self._drain_started = self._clock()
         self._log.event("drain_started", in_flight=len(self._tracked))
+        # Events produced while draining must still reach their streams, so they are
+        # collected and put back in the outbox for the runtime to dispatch.
+        collected: list = []
         while self._scheduler.has_work():
             if (
                 self._clock() - self._drain_started
@@ -265,7 +268,9 @@ class ReliableService:
                     if self._scheduler.cancel(rid):
                         self._finalize(rid, FinishReason.TIMEOUT)
                 break
-            self.step()
+            collected.extend(self.step())
+        collected.extend(self.drain_events())
+        self._outbox[:0] = collected
         self._state = HealthState.STOPPED
         self._refresh_gauges()
         self._log.event("drain_finished")

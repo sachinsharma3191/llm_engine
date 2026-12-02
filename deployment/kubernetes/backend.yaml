@@ -1,0 +1,81 @@
+# STAGED: written from the documented probe and resource settings. Not applied to a
+# cluster yet. Validate with a cluster run before relying on it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: engine-config
+  labels: {app: engine-backend}
+data:
+  ENGINE_MODEL_ID: "Qwen/Qwen2.5-0.5B"
+  ENGINE_DEVICE: "cpu"
+  ENGINE_DTYPE: "float32"
+  ENGINE_NUM_BLOCKS: "512"
+  ENGINE_MAX_WAITING: "64"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: engine-backend
+  labels: {app: engine-backend}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate        # one engine per GPU or per CPU pool; avoid two warm copies at once
+  selector:
+    matchLabels: {app: engine-backend}
+  template:
+    metadata:
+      labels: {app: engine-backend}
+    spec:
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: backend
+          image: custom-lllm-engine-backend:local
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef: {name: engine-config}
+            - secretRef: {name: engine-secrets, optional: false}
+          env:
+            - name: HF_HOME
+              value: /home/engine/.cache/huggingface
+          resources:
+            requests: {cpu: "2", memory: "4Gi"}
+            limits: {cpu: "4", memory: "8Gi"}
+          startupProbe:
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 10
+            failureThreshold: 60        # up to 10 minutes for the first weight download
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: hf-cache
+              mountPath: /home/engine/.cache/huggingface
+      volumes:
+        - name: hf-cache
+          emptyDir: {}                  # swap for a PersistentVolumeClaim to keep weights across restarts
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: engine-backend
+  labels: {app: engine-backend}
+spec:
+  selector: {app: engine-backend}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

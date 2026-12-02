@@ -151,6 +151,26 @@ def create_app(
             ],
         }
 
+    def admin_guard(token: str | None) -> None:
+        if settings.admin_token is None:
+            raise ApiError(404, "not_found", "admin endpoints are disabled")
+        if token != settings.admin_token:
+            raise ApiError(401, "unauthorized", "missing or invalid admin token")
+
+    @app.post("/admin/drain")
+    async def drain(request: Request):
+        admin_guard(request.headers.get("x-admin-token"))
+        current = runtime()
+        summary = await asyncio.wrap_future(current.call(current.bundle.service.drain))
+        return summary
+
+    @app.post("/admin/resume")
+    async def resume(request: Request):
+        admin_guard(request.headers.get("x-admin-token"))
+        current = runtime()
+        await asyncio.wrap_future(current.call(current.bundle.service.resume))
+        return {"state": current.bundle.service.state.value}
+
     @app.get("/metrics")
     async def metrics():
         return PlainTextResponse(runtime().bundle.service.registry.render())

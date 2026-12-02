@@ -1,0 +1,32 @@
+# Alert rules use only metrics the engine exports; tests check that every name here
+# appears in /metrics, so a renamed metric cannot silently disable an alert.
+groups:
+  - name: engine
+    rules:
+      - alert: EngineDown
+        expr: up{job="engine"} == 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: The inference engine has not answered its scrape for 2 minutes.
+
+      - alert: EngineQueueBacklog
+        expr: engine_queue_depth > 50
+        for: 5m
+        labels: {severity: warn}
+        annotations:
+          summary: More than 50 requests have waited for admission for 5 minutes.
+
+      - alert: EngineRejectingWork
+        expr: sum(rate(engine_rejected_total[5m])) > 0.1
+        for: 5m
+        labels: {severity: warn}
+        annotations:
+          summary: Requests are being refused at more than 0.1 per second.
+
+      - alert: EnginePermanentFailures
+        expr: sum(rate(engine_errors_total{kind="permanent"}[10m])) > 0.05
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: Generation is failing permanently at more than 0.05 per second.

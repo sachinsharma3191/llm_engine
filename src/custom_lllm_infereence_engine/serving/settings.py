@@ -21,6 +21,8 @@ class ServingSettings:
     max_new_tokens_limit: int = 1024
     default_deadline_seconds: float | None = 120.0
     stream_idle_timeout_seconds: float = 60.0
+    # Admin endpoints (drain, resume) are disabled unless a token is configured.
+    admin_token: str | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -58,7 +60,19 @@ class ServingSettings:
             max_concurrent_requests=read(
                 "MAX_CONCURRENT", int, base.max_concurrent_requests
             ),
+            max_tokens_per_step=read(
+                "MAX_TOKENS_PER_STEP", int, base.max_tokens_per_step
+            ),
+            prefill_chunk_size=read("PREFILL_CHUNK_SIZE", int, base.prefill_chunk_size),
+            max_prompt_chars=read("MAX_PROMPT_CHARS", int, base.max_prompt_chars),
+            max_new_tokens_limit=read(
+                "MAX_NEW_TOKENS_LIMIT", int, base.max_new_tokens_limit
+            ),
             default_deadline_seconds=read(
                 "DEADLINE_SECONDS", float, base.default_deadline_seconds
             ),
+            stream_idle_timeout_seconds=read(
+                "STREAM_IDLE_SECONDS", float, base.stream_idle_timeout_seconds
+            ),
+            admin_token=read("ADMIN_TOKEN", str, base.admin_token),
         )

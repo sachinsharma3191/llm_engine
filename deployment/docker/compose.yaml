@@ -1,0 +1,53 @@
+# Local stack: engine backend plus the Next.js console.
+#
+#   cp deployment/docker/.env.example deployment/docker/.env   # then set ENGINE_ADMIN_TOKEN
+#   docker compose -f deployment/docker/compose.yaml up --build -d --wait
+#   docker compose -f deployment/docker/compose.yaml down
+#
+# CUDA hosts add the GPU overlay:  -f deployment/docker/compose.cuda.yaml
+# Monitoring adds Prometheus:      -f deployment/docker/compose.monitoring.yaml
+
+name: engine
+
+services:
+  backend:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/backend.Dockerfile
+    image: custom-lllm-engine-backend:local
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ENGINE_MODEL_ID: ${ENGINE_MODEL_ID:-Qwen/Qwen2.5-0.5B}
+      ENGINE_DEVICE: ${ENGINE_DEVICE:-cpu}
+      ENGINE_DTYPE: ${ENGINE_DTYPE:-float32}
+      ENGINE_BLOCK_SIZE: ${ENGINE_BLOCK_SIZE:-16}
+      ENGINE_NUM_BLOCKS: ${ENGINE_NUM_BLOCKS:-512}
+      ENGINE_MAX_WAITING: ${ENGINE_MAX_WAITING:-64}
+      ENGINE_MAX_CONCURRENT: ${ENGINE_MAX_CONCURRENT:-32}
+      ENGINE_DEADLINE_SECONDS: ${ENGINE_DEADLINE_SECONDS:-120}
+    ports:
+      - "${ENGINE_PORT:-8000}:8000"
+    volumes:
+      # Model weights persist here. Nothing else is persisted: KV state is per process.
+      - hf-cache:/home/engine/.cache/huggingface
+    stop_grace_period: 35s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ../../frontend
+      dockerfile: Dockerfile
+    image: custom-lllm-engine-frontend:local
+    environment:
+      ENGINE_API_URL: http://backend:8000
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  hf-cache: {}
