@@ -233,7 +233,7 @@ def create_app(
     async def _respond(request: Request, body, text: str, kind: str):
         req_id, stream, current = await admit(body, text)
         created = int(time.time())
-        model_id = settings.model_id
+        model_id = current.bundle.model_id
         semaphore = state["semaphore"]
         if body.stream:
             return StreamingResponse(
