@@ -1,0 +1,9 @@
+# Reuse the host's Hugging Face cache instead of downloading weights again.
+# Usage: HOST_HF_CACHE=$HOME/.cache/huggingface docker compose -f compose.yaml -f compose.host-cache.yaml up
+services:
+  model-init:
+    volumes:
+      - ${HOST_HF_CACHE:?set HOST_HF_CACHE to your Hugging Face cache directory}:/home/engine/.cache/huggingface
+  backend:
+    volumes:
+      - ${HOST_HF_CACHE:?set HOST_HF_CACHE to your Hugging Face cache directory}:/home/engine/.cache/huggingface

@@ -10,6 +10,21 @@
 name: engine
 
 services:
+  # The LLM layer: fetch weights once into the cache volume, then exit.
+  model-init:
+    image: custom-lllm-engine-backend:local
+    build:
+      context: ../..
+      dockerfile: deployment/docker/backend.Dockerfile
+    command: ["python", "-m", "custom_lllm_infereence_engine.serving.prefetch"]
+    environment:
+      ENGINE_MODEL_ID: ${ENGINE_MODEL_ID:-Qwen/Qwen2.5-0.5B}
+      ENGINE_REVISION: ${ENGINE_REVISION:-}
+      HF_HOME: /home/engine/.cache/huggingface
+    volumes:
+      - hf-cache:/home/engine/.cache/huggingface
+    restart: "no"
+
   backend:
     build:
       context: ../..
@@ -32,6 +47,9 @@ services:
     volumes:
       # Model weights persist here. Nothing else is persisted: KV state is per process.
       - hf-cache:/home/engine/.cache/huggingface
+    depends_on:
+      model-init:
+        condition: service_completed_successfully
     stop_grace_period: 35s
     restart: unless-stopped
 

@@ -46,20 +46,27 @@ ENGINE_API_URL=http://127.0.0.1:8000 npm run dev    # or: npm run build && npm s
 The browser talks only to the console's own routes. The engine URL and any
 `ENGINE_API_KEY` stay on the server.
 
-### Docker Compose
+### Docker Compose (full stack)
+
+Three services start in order: `model-init` fetches the checkpoint into the
+`hf-cache` volume and exits, then `backend` (the engine) becomes healthy, then
+`frontend` (the console) starts.
 
 ```bash
 cp deployment/docker/.env.example deployment/docker/.env   # set ENGINE_ADMIN_TOKEN
-docker compose -f deployment/docker/compose.yaml up --build -d --wait
-# open http://localhost:3000
-docker compose -f deployment/docker/compose.yaml down
+# Reuse your host Hugging Face cache, so weights are not downloaded again:
+export HOST_HF_CACHE=$HOME/.cache/huggingface
+docker compose -f deployment/docker/compose.yaml -f deployment/docker/compose.host-cache.yaml up --build -d --wait
+# console: http://localhost:3000   API: http://localhost:8000
+docker compose -f deployment/docker/compose.yaml -f deployment/docker/compose.host-cache.yaml down
 ```
 
-Add `-f deployment/docker/compose.cuda.yaml` on NVIDIA hosts (not verified here), or
-`-f deployment/docker/compose.monitoring.yaml` for Prometheus on port 9090.
+Without the host cache, drop the second `-f` and `HOST_HF_CACHE`: the first start
+downloads the model into the `hf-cache` volume. Add `-f deployment/docker/compose.cuda.yaml`
+on NVIDIA hosts (not verified here) or `-f deployment/docker/compose.monitoring.yaml`
+for Prometheus on port 9090.
 
-The first start downloads the model into the `hf-cache` volume. That volume is the only
-persisted state. KV cache contents live only as long as the process.
+Only the model cache persists. KV state lives only as long as the backend process.
 
 ## Configuration
 
