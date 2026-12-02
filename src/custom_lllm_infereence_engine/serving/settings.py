@@ -35,6 +35,8 @@ class ServingSettings:
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     # SQLite file for model jobs and the active model. ":memory:" is for tests only.
     state_db: str = "engine-state.sqlite3"
+    # Optional Redis URL for control-plane caching. Empty means no cache.
+    cache_url: str | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -89,4 +91,5 @@ class ServingSettings:
             admin_token=read("ADMIN_TOKEN", str, base.admin_token),
             system_prompt=read("SYSTEM_PROMPT", str, base.system_prompt),
             state_db=read("STATE_DB", str, base.state_db),
+            cache_url=read("CACHE_URL", str, base.cache_url),
         )

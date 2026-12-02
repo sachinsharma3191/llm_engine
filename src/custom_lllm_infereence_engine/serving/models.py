@@ -8,6 +8,7 @@ rolls back to the previous model if the new one fails.
 """
 
 import fnmatch
+import logging
 import re
 import threading
 import time
@@ -18,6 +19,10 @@ from huggingface_hub import HfApi, scan_cache_dir, snapshot_download
 from huggingface_hub.constants import HF_HUB_CACHE
 
 from .catalog import CATALOG
+
+log = logging.getLogger(__name__)
+INSTALLED_TTL_SECONDS = 5.0  # a short TTL: installs change rarely, and the UI polls every second
+EXPECTED_TTL_SECONDS = 3600.0  # a model's file sizes on the Hub do not change
 
 REPO_ID = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(/[A-Za-z0-9][A-Za-z0-9._-]{0,95})?$"
@@ -46,8 +51,20 @@ def validate_model_id(model_id: str) -> str:
     return model_id.strip()
 
 
-def expected_bytes(model_id: str) -> int | None:
+def expected_bytes(model_id: str, cache=None) -> int | None:
     """Total size of the files a download fetches, from the Hub. None if the Hub cannot say."""
+    key = f"expected:{model_id}"
+    if cache is not None:
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+    total = _expected_bytes_from_hub(model_id)
+    if total and cache is not None:
+        cache.set(key, total, EXPECTED_TTL_SECONDS)
+    return total
+
+
+def _expected_bytes_from_hub(model_id: str) -> int | None:
     try:
         info = HfApi().model_info(model_id, files_metadata=True)
     except Exception:  # noqa: BLE001 - progress is best-effort; the download still runs
@@ -76,7 +93,7 @@ def blob_bytes(model_id: str) -> int:
 
 class ModelManager:
 
-    def __init__(self, settings, builder, *, store, install, release, active, finish):
+    def __init__(self, settings, builder, *, store, install, release, active, finish, cache=None):
         """Hooks into the serving app.
 
         ``release()`` drains and stops the running engine. ``install(bundle)`` starts
@@ -89,6 +106,7 @@ class ModelManager:
         self._release = release
         self._active = active
         self._finish = finish
+        self._cache = cache
         self._lock = threading.Lock()
         self._totals: dict[str, int] = {}
         self.loading: str | None = None
@@ -97,6 +115,16 @@ class ModelManager:
     # ----- catalog -----
 
     def installed_ids(self) -> set[str]:
+        if self._cache is not None:
+            cached = self._cache.get("installed")
+            if cached is not None:
+                return set(cached)
+        found = self._scan_installed()
+        if self._cache is not None:
+            self._cache.set("installed", sorted(found), INSTALLED_TTL_SECONDS)
+        return found
+
+    def _scan_installed(self) -> set[str]:
         try:
             return {
                 repo.repo_id
@@ -182,7 +210,7 @@ class ModelManager:
         job = self._store.create_job("download", model_id)
 
         def work(job_id: str) -> None:
-            total = expected_bytes(model_id)
+            total = expected_bytes(model_id, self._cache)
             if total:
                 self._totals[model_id] = total
             done = threading.Event()
@@ -215,19 +243,29 @@ class ModelManager:
 
         def work(job_id: str) -> None:
             previous = self._active()
+            timings: dict[str, float] = {}
             try:
+                started = time.perf_counter()
                 self._release()
+                timings["release"] = time.perf_counter() - started
                 try:
+                    started = time.perf_counter()
                     bundle = self._builder(replace(self._settings, model_id=model_id))
+                    timings["build"] = time.perf_counter() - started
                 except Exception:
-                    if (
-                        previous
-                    ):  # put the previous model back before reporting the failure
+                    if previous:  # put the previous model back before reporting the failure
                         self._install(
                             self._builder(replace(self._settings, model_id=previous))
                         )
                     raise
+                started = time.perf_counter()
                 self._install(bundle)
+                timings["install"] = time.perf_counter() - started
+                log.info(
+                    "switched to %s: %s",
+                    model_id,
+                    ", ".join(f"{name}={seconds:.2f}s" for name, seconds in timings.items()),
+                )
                 self._store.set_state("active_model", model_id)
             except Exception as exc:
                 self.last_error = f"{type(exc).__name__}: {exc}"

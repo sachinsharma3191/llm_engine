@@ -158,7 +158,10 @@ def create_app(
         current = state["runtime"]
         return current.bundle.model_id if current is not None else None
 
+    from .cache import open_cache
     from .models import ModelManager, ModelRequestError
+
+    cache = open_cache(settings.cache_url)
 
     manager = ModelManager(
         settings,
@@ -168,6 +171,7 @@ def create_app(
         release=release,
         active=active_model,
         finish=finish,
+        cache=cache,
     )
     state["manager"] = manager
 

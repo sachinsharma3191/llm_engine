@@ -46,6 +46,17 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # Cache for control-plane reads (installed scan, Hub sizes). Optional: the engine runs without it.
+  cache:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   # Model service: owns the engine, downloads and switching. Job state lives in state-db.
   model-service:
     <<: *backend-image
@@ -72,6 +83,7 @@ services:
       ENGINE_DEADLINE_SECONDS: ${ENGINE_DEADLINE_SECONDS:-120}
       ENGINE_ADMIN_TOKEN: ${ENGINE_ADMIN_TOKEN:-}
       ENGINE_STATE_DB: postgresql://engine:${STATE_DB_PASSWORD:-engine-local-only}@state-db:5432/engine
+      ENGINE_CACHE_URL: redis://cache:6379/0
       HF_HOME: /home/engine/.cache/huggingface
     ports:
       - "${ENGINE_PORT:-8001}:8000"
@@ -82,6 +94,8 @@ services:
       model-init:
         condition: service_completed_successfully
       state-db:
+        condition: service_healthy
+      cache:
         condition: service_healthy
     stop_grace_period: 35s
     restart: unless-stopped

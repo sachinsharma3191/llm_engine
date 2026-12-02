@@ -42,6 +42,7 @@ learning-lab = [
 #
 serving = [
     "psycopg[binary]>=3.2.0",
+    "redis>=5.0.0",
     "fastapi>=0.120.0",
     "uvicorn[standard]>=0.40.0",
     "pydantic>=2.10.0",
