@@ -78,9 +78,9 @@ def create_app(
 
         builder = build_default_bundle
 
-    from ..model_service.store import JobStore
+    from ..model_service.store import open_store
 
-    store = JobStore(settings.state_db)
+    store = open_store(settings.state_db)
     store.mark_interrupted()
     state: dict = {
         "runtime": None,
