@@ -1,0 +1,1352 @@
+[
+  {
+    "id": "openai-community/gpt2",
+    "downloads": 30356318,
+    "architecture": "GPT2LMHeadModel",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 0.14,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "Qwen/Qwen3-4B-Instruct-2507",
+    "downloads": 15653870,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 4.02,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen3-14B",
+    "downloads": 13356073,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 14.77,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V3.2",
+    "downloads": 13207405,
+    "architecture": "DeepseekV32ForCausalLM",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 685.36,
+    "status": "not supported: non-standard attention, MoE or state-space"
+  },
+  {
+    "id": "Qwen/Qwen3-0.6B",
+    "downloads": 12852598,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 0.75,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen2.5-7B-Instruct",
+    "downloads": 5820814,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 7.62,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen3-8B",
+    "downloads": 5410511,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 8.19,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "openai/gpt-oss-20b",
+    "downloads": 5188235,
+    "architecture": "GptOssForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 20.91,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "facebook/opt-125m",
+    "downloads": 5139564,
+    "architecture": "OPTForCausalLM",
+    "gated": false,
+    "license": "other",
+    "params_billion": null,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.5-9B-GGUF",
+    "downloads": 5013781,
+    "architecture": null,
+    "gated": false,
+    "license": "mit",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "dphn/dolphin-2.9.1-yi-1.5-34b",
+    "downloads": 4837304,
+    "architecture": "LlamaForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 34.39,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen2.5-1.5B-Instruct",
+    "downloads": 4398910,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 1.54,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen3-32B",
+    "downloads": 3936978,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 32.76,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "meta-llama/Llama-3.1-8B-Instruct",
+    "downloads": 3761846,
+    "architecture": "LlamaForCausalLM",
+    "gated": true,
+    "license": "llama3.1",
+    "params_billion": 8.03,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.5-35B-A3B-GGUF",
+    "downloads": 3741497,
+    "architecture": null,
+    "gated": false,
+    "license": "mit",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "Qwen/Qwen2.5-0.5B-Instruct",
+    "downloads": 3448865,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 0.49,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "nvidia/Qwen3.6-35B-A3B-NVFP4",
+    "downloads": 3238164,
+    "architecture": "Qwen3_5MoeForConditionalGeneration",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 18.68,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "Qwen/Qwen3-4B",
+    "downloads": 3085956,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 4.02,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF",
+    "downloads": 2834725,
+    "architecture": null,
+    "gated": false,
+    "license": "mit",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "trl-internal-testing/tiny-Qwen3ForCausalLM",
+    "downloads": 2652437,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": null,
+    "params_billion": 0.0,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen3-1.7B",
+    "downloads": 2423199,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 2.03,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "trl-internal-testing/tiny-Qwen2ForCausalLM-2.5",
+    "downloads": 2374595,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": null,
+    "params_billion": 0.0,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "openai/gpt-oss-120b",
+    "downloads": 2205931,
+    "architecture": "GptOssForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 116.83,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit",
+    "downloads": 2145489,
+    "architecture": "Gemma4ForConditionalGeneration",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 25.81,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "peasantsmith/GLM-5.3-Flash-Maya-GGUF",
+    "downloads": 2070412,
+    "architecture": null,
+    "gated": false,
+    "license": "mit",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "JonathanColetti/Qwen3.8-27B-Uncensored-GGUF",
+    "downloads": 1946295,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+    "downloads": 1931976,
+    "architecture": "Qwen3MoeForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 30.53,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "Qwen/Qwen2.5-3B-Instruct",
+    "downloads": 1901087,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "other",
+    "params_billion": 3.09,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen3-4B-Instruct-2507-FP8",
+    "downloads": 1864229,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 4.41,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.0-9B-GGUF",
+    "downloads": 1807655,
+    "architecture": null,
+    "gated": false,
+    "license": "mit",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "nvidia/Gemma-4-26B-A4B-NVFP4",
+    "downloads": 1756687,
+    "architecture": "Gemma4ForConditionalGeneration",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 14.39,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "Qwen/Qwen3-14B-AWQ",
+    "downloads": 1726648,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 14.77,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "kindlingai/glm-5.3-exlr8-k2-k3-k4",
+    "downloads": 1724873,
+    "architecture": "GlmMoeDsaForCausalLM",
+    "gated": false,
+    "license": "other",
+    "params_billion": null,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "ukisai/Swift-1.5-Qwen3.8-27B-GSQ-RCO-GGUF",
+    "downloads": 1715574,
+    "architecture": null,
+    "gated": false,
+    "license": "other",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "Qwen/Qwen2.5-Coder-7B-Instruct",
+    "downloads": 1652559,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 7.62,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "EleutherAI/pythia-160m",
+    "downloads": 1593054,
+    "architecture": "GPTNeoXForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 0.21,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-R1",
+    "downloads": 1423047,
+    "architecture": "DeepseekV3ForCausalLM",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 684.49,
+    "status": "not supported: non-standard attention, MoE or state-space"
+  },
+  {
+    "id": "meta-llama/Llama-3.2-1B-Instruct",
+    "downloads": 1375502,
+    "architecture": "LlamaForCausalLM",
+    "gated": true,
+    "license": "llama3.2",
+    "params_billion": 1.24,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "OsaurusAI/Diplodocus-preview-GGUF",
+    "downloads": 1360735,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "Qwen/Qwen3-14B-FP8",
+    "downloads": 1347324,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 14.77,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF",
+    "downloads": 1347302,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "distilbert/distilgpt2",
+    "downloads": 1336973,
+    "architecture": "GPT2LMHeadModel",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 0.09,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "Qwen/Qwen2.5-Coder-14B-Instruct",
+    "downloads": 1310428,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 14.77,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen2.5-0.5B",
+    "downloads": 1306956,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 0.49,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "prism-ml/Ternary-Bonsai-2-27B-gguf",
+    "downloads": 1250726,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "openai-community/gpt2-large",
+    "downloads": 1250416,
+    "architecture": "GPT2LMHeadModel",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 0.81,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "AtomicChat/LFM2.5-24B-A2B-Uncensored-GGUF",
+    "downloads": 1196024,
+    "architecture": null,
+    "gated": false,
+    "license": "other",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "DavidAU/LFM2.5-24B-A2B-Turbo-Brilliance-50X-NEO-MAX-Imatrix-GGUF",
+    "downloads": 1183120,
+    "architecture": null,
+    "gated": false,
+    "license": "other",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.0-35B",
+    "downloads": 1179264,
+    "architecture": "Qwen3_5MoeForConditionalGeneration",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 0.0,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "HuggingFaceTB/SmolLM2-135M",
+    "downloads": 1175709,
+    "architecture": "LlamaForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 0.13,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.5-397B-GGUF",
+    "downloads": 1146898,
+    "architecture": null,
+    "gated": false,
+    "license": "mit",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "Qwen/Qwen2.5-7B-Instruct-AWQ",
+    "downloads": 1124643,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 7.62,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "unsloth/Ornith-1.5-122B-GGUF",
+    "downloads": 1115831,
+    "architecture": null,
+    "gated": false,
+    "license": "mit",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.0-35B-GGUF",
+    "downloads": 1100642,
+    "architecture": null,
+    "gated": false,
+    "license": "mit",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "sshleifer/tiny-gpt2",
+    "downloads": 1075665,
+    "architecture": "GPT2LMHeadModel",
+    "gated": false,
+    "license": null,
+    "params_billion": null,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.5-35B-A3B-NVFP4",
+    "downloads": 1054053,
+    "architecture": "Qwen3_5MoeForConditionalGeneration",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 35.95,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "farbodtavakkoli/OTel-2.0-LLM-31B-IT-QLoRA",
+    "downloads": 1041602,
+    "architecture": "Gemma4ForConditionalGeneration",
+    "gated": true,
+    "license": "apache-2.0",
+    "params_billion": 31.27,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "empero-ai/Qwen3.8-35B-A3B-Distill-GGUF",
+    "downloads": 1041126,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "Qwen/Qwen3-30B-A3B",
+    "downloads": 1038296,
+    "architecture": "Qwen3MoeForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 30.53,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "openbmb/MiniCPM5-2B",
+    "downloads": 1028890,
+    "architecture": "LlamaForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 2.52,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8",
+    "downloads": 1026346,
+    "architecture": "Qwen3MoeForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 30.53,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "zai-org/GLM-4.7-Flash",
+    "downloads": 1010663,
+    "architecture": "Glm4MoeLiteForCausalLM",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 31.22,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "Qwen/Qwen3-30B-A3B-Instruct-2507-FP8",
+    "downloads": 992300,
+    "architecture": "Qwen3MoeForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 30.53,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "trl-internal-testing/tiny-Qwen3MoeForCausalLM",
+    "downloads": 988049,
+    "architecture": "Qwen3MoeForCausalLM",
+    "gated": false,
+    "license": null,
+    "params_billion": 0.0,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "zai-org/GLM-5.2",
+    "downloads": 978765,
+    "architecture": "GlmMoeDsaForCausalLM",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 753.33,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+    "downloads": 975828,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "XHToken/Spark-X2.6-4B-GGUF",
+    "downloads": 974747,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "prism-ml/Ternary-Bonsai-27B-mlx-2bit",
+    "downloads": 973585,
+    "architecture": "Qwen3_5ForConditionalGeneration",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 27.36,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "peculiar-ragdoll/Sharp-Spark-X2.5-4B-GGUF",
+    "downloads": 968729,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "prism-ml/Bonsai-27B-mlx-1bit",
+    "downloads": 966123,
+    "architecture": "Qwen3_5ForConditionalGeneration",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 1.72,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.5-122B-GGUF",
+    "downloads": 934615,
+    "architecture": null,
+    "gated": false,
+    "license": "mit",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V4-Flash-0731",
+    "downloads": 933092,
+    "architecture": "DeepseekV4ForCausalLM",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 304.18,
+    "status": "not supported: non-standard attention, MoE or state-space"
+  },
+  {
+    "id": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+    "downloads": 925440,
+    "architecture": "LlamaForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 1.1,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "mistralai/Mistral-7B-Instruct-v0.2",
+    "downloads": 879643,
+    "architecture": "MistralForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 7.24,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V3",
+    "downloads": 875858,
+    "architecture": "DeepseekV3ForCausalLM",
+    "gated": false,
+    "license": null,
+    "params_billion": 684.49,
+    "status": "not supported: non-standard attention, MoE or state-space"
+  },
+  {
+    "id": "Qwen/Qwen2.5-32B-Instruct-AWQ",
+    "downloads": 868548,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 32.76,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Maximilian228/Qwen3.8-Flash-Next-NVFP4-GPTQ-Strata",
+    "downloads": 863808,
+    "architecture": null,
+    "gated": false,
+    "license": "other",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "Qwen/Qwen3-4B-GGUF",
+    "downloads": 863595,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "Qwen/Qwen3-8B-GGUF",
+    "downloads": 859892,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V4-Flash",
+    "downloads": 858379,
+    "architecture": "DeepseekV4ForCausalLM",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 290.94,
+    "status": "not supported: non-standard attention, MoE or state-space"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.5-9B-NVFP4",
+    "downloads": 848477,
+    "architecture": "Qwen3_5ForConditionalGeneration",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 9.65,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+    "downloads": 848191,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "bigscience/bloomz-560m",
+    "downloads": 820877,
+    "architecture": "BloomForCausalLM",
+    "gated": false,
+    "license": "bigscience-bloom-rail-1.0",
+    "params_billion": 0.56,
+    "status": "not supported: non-standard attention, MoE or state-space"
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4",
+    "downloads": 816215,
+    "architecture": "NemotronHForCausalLM",
+    "gated": false,
+    "license": "other",
+    "params_billion": 32.91,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "hugging-quants/gemma-2-9b-it-AWQ-INT4",
+    "downloads": 805161,
+    "architecture": "Gemma2ForCausalLM",
+    "gated": false,
+    "license": "gemma",
+    "params_billion": 9.24,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "prism-ml/Ternary-Bonsai-2.5-27B-GGUF",
+    "downloads": 793413,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "Qwen/Qwen2.5-14B-Instruct-AWQ",
+    "downloads": 788541,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 14.77,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "meta-llama/Llama-3.2-1B",
+    "downloads": 784116,
+    "architecture": "LlamaForCausalLM",
+    "gated": true,
+    "license": "llama3.2",
+    "params_billion": 1.24,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "llamafactory/tiny-random-Llama-3",
+    "downloads": 782961,
+    "architecture": "LlamaForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 0.0,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "unsloth/GLM-5.3-Flash-GGUF",
+    "downloads": 773227,
+    "architecture": null,
+    "gated": false,
+    "license": "mit",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "HuggingFaceTB/SmolLM2-135M-Instruct",
+    "downloads": 768493,
+    "architecture": "LlamaForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 0.13,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "openbmb/MiniCPM5-2B-GGUF",
+    "downloads": 758289,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.0-9B",
+    "downloads": 741920,
+    "architecture": "Qwen3_5ForConditionalGeneration",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 0.0,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4",
+    "downloads": 715728,
+    "architecture": "NemotronHForCausalLM",
+    "gated": false,
+    "license": "other",
+    "params_billion": 18.24,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "Qwen/Qwen2.5-32B-Instruct",
+    "downloads": 710851,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 32.76,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen3-1.7B-Base",
+    "downloads": 707006,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 1.72,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "OBLITERATUS/Qwen3.8-27B-OBLITERATED",
+    "downloads": 695174,
+    "architecture": "Qwen3_5ForConditionalGeneration",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 27.78,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+    "downloads": 694973,
+    "architecture": "Qwen3MoeForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 30.53,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "unsloth/LFM2.5-24B-A2B-GGUF",
+    "downloads": 691767,
+    "architecture": null,
+    "gated": false,
+    "license": "other",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "InternScience/Sage-A1.5-Q8_0-GGUF",
+    "downloads": 690894,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF",
+    "downloads": 676527,
+    "architecture": null,
+    "gated": false,
+    "license": "other",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "Qwen/Qwen2.5-Coder-7B-Instruct-AWQ",
+    "downloads": 670918,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 7.62,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "soyaakinohara/Spark-X2.5-4B-Heretic-jp-gguf",
+    "downloads": 651657,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "InternScience/Sage-A1.5-Q4_K_M-GGUF",
+    "downloads": 647632,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "cyankiwi/MiniCPM-SALA-AWQ-8bit",
+    "downloads": 639436,
+    "architecture": "MiniCPMSALAForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 3.1,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "rinna/japanese-gpt-neox-small",
+    "downloads": 635819,
+    "architecture": "GPTNeoXForCausalLM",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 0.2,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.5-9B",
+    "downloads": 634255,
+    "architecture": "Qwen3_5ForConditionalGeneration",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 9.65,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "AtomicChat/Qwen3.8-Flash-Next-GGUF",
+    "downloads": 630089,
+    "architecture": null,
+    "gated": false,
+    "license": "other",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "zai-org/GLM-5.3",
+    "downloads": 627013,
+    "architecture": "GlmMoeDsaForCausalLM",
+    "gated": false,
+    "license": "other",
+    "params_billion": 753.33,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "Maximilian228/Qwen3.8-Flash-Next-NVIDIA-NVFP4-Strata",
+    "downloads": 626081,
+    "architecture": null,
+    "gated": false,
+    "license": "other",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
+    "downloads": 623234,
+    "architecture": "NemotronHForCausalLM",
+    "gated": false,
+    "license": "other",
+    "params_billion": 123.61,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "llmfan46/Qwen3-Coder-Next-Uncensored-Heretic-GGUF",
+    "downloads": 622638,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "meta-llama/Llama-3.2-3B-Instruct",
+    "downloads": 615237,
+    "architecture": "LlamaForCausalLM",
+    "gated": true,
+    "license": "llama3.2",
+    "params_billion": 3.21,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen2.5-3B-Instruct-AWQ",
+    "downloads": 614474,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "other",
+    "params_billion": 3.4,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen3-8B-Base",
+    "downloads": 612891,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 8.19,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen2.5-Coder-32B-Instruct-AWQ",
+    "downloads": 612705,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 32.76,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Kujira/Underdog-Saluki-27B-1.0-MTP-Abliterated-GGUF",
+    "downloads": 606896,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "unsloth/Qwen3-4B-GGUF",
+    "downloads": 602557,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "unsloth/gpt-oss-20b-GGUF",
+    "downloads": 594057,
+    "architecture": "GptOssForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "bartowski/Qwen2.5-32B-Instruct-GGUF",
+    "downloads": 592604,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+    "downloads": 584368,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.5-35B-A3B-FP8",
+    "downloads": 583538,
+    "architecture": "Qwen3_5MoeForConditionalGeneration",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 35.95,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+    "downloads": 575189,
+    "architecture": "Qwen3ForCausalLM",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 8.19,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "nvidia/Gemma-4-31B-IT-NVFP4",
+    "downloads": 573298,
+    "architecture": "Gemma4ForConditionalGeneration",
+    "gated": false,
+    "license": "other",
+    "params_billion": 20.87,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "empero-ai/Qwen3.8-4B-Distill-GGUF",
+    "downloads": 569259,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+    "downloads": 564761,
+    "architecture": "NemotronHForCausalLM",
+    "gated": false,
+    "license": "other",
+    "params_billion": 560.52,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "Qwen/Qwen2.5-7B",
+    "downloads": 563877,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 7.62,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4",
+    "downloads": 558808,
+    "architecture": "NemotronHForCausalLM",
+    "gated": false,
+    "license": "other",
+    "params_billion": 67.23,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.5-397B-NVFP4",
+    "downloads": 555562,
+    "architecture": "Qwen3_5MoeForConditionalGeneration",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 202.64,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-R1-Distill-Qwen-32B",
+    "downloads": 553059,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 32.76,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "EleutherAI/pythia-70m-deduped",
+    "downloads": 552999,
+    "architecture": "GPTNeoXForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 0.1,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
+    "downloads": 552760,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "meta-llama/Meta-Llama-3-8B-Instruct",
+    "downloads": 548518,
+    "architecture": "LlamaForCausalLM",
+    "gated": true,
+    "license": "llama3",
+    "params_billion": 8.03,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "Qwen/Qwen3-Coder-Next-FP8",
+    "downloads": 541483,
+    "architecture": "Qwen3NextForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 79.67,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "incoai/Qwen3.8-27B-DFlash2",
+    "downloads": 534897,
+    "architecture": "DFlash2DraftModel",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 1.92,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "ggml-org/gpt-oss-20b-GGUF",
+    "downloads": 527648,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "empero-ai/Qwen3.8-9B-Distill-GGUF",
+    "downloads": 514142,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "casperhansen/llama-3.3-70b-instruct-awq",
+    "downloads": 513449,
+    "architecture": "LlamaForCausalLM",
+    "gated": false,
+    "license": "llama3.3",
+    "params_billion": 70.55,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "empero-ai/Qwen3.8-2B-Distill-GGUF",
+    "downloads": 510717,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.5-122B-FP8",
+    "downloads": 508848,
+    "architecture": "Qwen3_5MoeForConditionalGeneration",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 125.09,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "jialinyyzz/humanizer",
+    "downloads": 501185,
+    "architecture": "Gemma4UnifiedForConditionalGeneration",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 11.96,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "Qwen/Qwen2.5-1.5B",
+    "downloads": 500512,
+    "architecture": "Qwen2ForCausalLM",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 1.54,
+    "status": "loadable: standard decoder path"
+  },
+  {
+    "id": "rapid-mlx/Ling-3.0-tiny-MLX-4bit",
+    "downloads": 488768,
+    "architecture": "BailingMoeV3ForCausalLM",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 7.89,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
+    "downloads": 484098,
+    "architecture": "NemotronHForCausalLM",
+    "gated": false,
+    "license": "other",
+    "params_billion": 31.58,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "ggml-org/gpt-oss-120b-GGUF",
+    "downloads": 482583,
+    "architecture": null,
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "unsloth/Ornith-1.0-9B-GGUF",
+    "downloads": 482155,
+    "architecture": null,
+    "gated": false,
+    "license": "mit",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "FINAL-Bench/POCKET-Darwin-180B-GGUF",
+    "downloads": 481362,
+    "architecture": null,
+    "gated": false,
+    "license": "other",
+    "params_billion": null,
+    "status": "unknown: no architecture in config"
+  },
+  {
+    "id": "erwanf/gpt2-mini",
+    "downloads": 474967,
+    "architecture": "GPT2LMHeadModel",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 0.04,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "farbodtavakkoli/OTel-2.0-LLM-31B-IT",
+    "downloads": 470230,
+    "architecture": "Gemma4ForConditionalGeneration",
+    "gated": false,
+    "license": "apache-2.0",
+    "params_billion": 31.27,
+    "status": "unverified: not in the tested decoder list"
+  },
+  {
+    "id": "ornith-ai/Ornith-1.5-397B-FP8",
+    "downloads": 465220,
+    "architecture": "Qwen3_5MoeForConditionalGeneration",
+    "gated": false,
+    "license": "mit",
+    "params_billion": 403.4,
+    "status": "unverified: not in the tested decoder list"
+  }
+]
