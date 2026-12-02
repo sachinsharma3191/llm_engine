@@ -2,7 +2,7 @@ import { adminToken, backendUrl, modelControlAllowed } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
-const ACTIONS = new Set(["download", "load"]);
+const ACTIONS = new Set(["download", "load", "delete"]);
 
 /**
  * Model control proxy. The admin token is attached here, on the server, so the

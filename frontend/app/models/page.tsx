@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Catalog,
   type CatalogModel,
+  deleteModel,
   fetchCatalog,
   formatBytes,
   percentOf,
@@ -53,6 +54,22 @@ export default function ModelsPage() {
       await refresh();
     } catch (problem) {
       setNotice(problem instanceof Error ? problem.message : "the request failed");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function remove(model: CatalogModel) {
+    const sizeNote = model.download ? "" : " It frees the space on disk.";
+    if (!window.confirm(`Delete ${model.id} from disk?${sizeNote} You can download it again later.`)) return;
+    setNotice(null);
+    setPending(model.id);
+    try {
+      const result = await deleteModel(model.id);
+      setNotice(`Deleted ${result.model_id}, freed ${formatBytes(result.freed_bytes)}.`);
+      await refresh();
+    } catch (problem) {
+      setNotice(problem instanceof Error ? problem.message : "the delete failed");
     } finally {
       setPending(null);
     }
@@ -145,6 +162,16 @@ export default function ModelsPage() {
                   >
                     Use
                   </button>
+                  {model.installed && !model.active && !model.download ? (
+                    <button
+                      type="button"
+                      className="danger"
+                      disabled={switching || pending === model.id}
+                      onClick={() => void remove(model)}
+                    >
+                      Delete
+                    </button>
+                  ) : null}
                 </td>
               </tr>
             ))}

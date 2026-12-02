@@ -27,6 +27,6 @@ describe("model control proxy", () => {
   it("only accepts the download and load actions", async () => {
     process.env.ENGINE_ALLOW_MODEL_CONTROL = "1";
     process.env.ENGINE_ADMIN_TOKEN = "t";
-    expect((await call("delete")).status).toBe(404);
+    expect((await call("unknown_action")).status).toBe(404);
   });
 });

@@ -217,6 +217,22 @@ def create_app(
             status_code=202,
         )
 
+    @app.post("/admin/models/delete")
+    async def delete_model(request: Request):
+        admin_guard(request.headers.get("x-admin-token"))
+        body = await request.json()
+        from .models import ModelConflictError, ModelNotFoundError
+
+        try:
+            freed = manager.delete((body or {}).get("model_id", ""))
+        except ModelRequestError as exc:
+            raise ApiError(400, "invalid_request", str(exc)) from exc
+        except ModelConflictError as exc:
+            raise ApiError(409, "conflict", str(exc)) from exc
+        except ModelNotFoundError as exc:
+            raise ApiError(404, "not_found", str(exc)) from exc
+        return {"model_id": (body or {}).get("model_id"), "freed_bytes": freed}
+
     @app.get("/admin/models/jobs/{job_id}")
     async def job_status(job_id: str):
         job = manager.job(job_id)

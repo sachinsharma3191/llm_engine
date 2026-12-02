@@ -43,6 +43,21 @@ class ModelRequestError(ValueError):
     """The request names a model the manager will not accept."""
 
 
+class ModelConflictError(RuntimeError):
+    """The model is in use, so it cannot be deleted now."""
+
+
+class ModelNotFoundError(LookupError):
+    """The model is not in the local cache."""
+
+
+def _cached_revisions(model_id: str) -> list[str]:
+    for repo in scan_cache_dir().repos:
+        if repo.repo_type == "model" and repo.repo_id == model_id:
+            return [revision.commit_hash for revision in repo.revisions]
+    return []
+
+
 def validate_model_id(model_id: str) -> str:
     if not isinstance(model_id, str) or not REPO_ID.match(model_id.strip()):
         raise ModelRequestError(
@@ -187,6 +202,30 @@ class ModelManager:
             target=run, name=f"{job['kind']}-{job['id'][:8]}", daemon=True
         ).start()
         return job
+
+    def delete(self, model_id: str) -> int:
+        """Remove a downloaded model from the Hub cache. Returns the bytes freed.
+
+        Refused for the active model, the model being switched to, and any model with
+        a download still running. Deleting those would break a running engine or a
+        download in progress.
+        """
+        model_id = validate_model_id(model_id)
+        if model_id == self._active():
+            raise ModelConflictError("that model is active; switch to another model first")
+        if model_id == self.loading:
+            raise ModelConflictError("that model is being loaded right now")
+        if self.download_progress(model_id) is not None:
+            raise ModelConflictError("that model is still downloading")
+        revisions = _cached_revisions(model_id)
+        if not revisions:
+            raise ModelNotFoundError(f"{model_id} is not in the local cache")
+        strategy = scan_cache_dir().delete_revisions(*revisions)
+        strategy.execute()
+        if self._cache is not None:
+            self._cache.delete("installed")
+        log.info("deleted %s, freed %d bytes", model_id, strategy.expected_freed_size)
+        return strategy.expected_freed_size
 
     def download_progress(self, model_id: str) -> dict | None:
         """Live progress for a model whose download is running, or None."""

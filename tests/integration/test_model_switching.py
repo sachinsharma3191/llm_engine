@@ -183,3 +183,56 @@ class TestLiveDownloadProgress:
         (blobs / "partial.incomplete").write_bytes(b"x" * 250)
         monkeypatch.setattr(models_module, "HF_HUB_CACHE", str(tmp_path))
         assert models_module.blob_bytes("owner/big") == 350
+
+
+class TestDelete:
+
+    def fake_cache(self, monkeypatch, repo_id, freed=1234):
+        class Revision:
+            commit_hash = "abc123"
+
+        class Repo:
+            def __init__(self):
+                self.repo_id = repo_id
+                self.repo_type = "model"
+                self.revisions = [Revision()]
+
+        class Strategy:
+            expected_freed_size = freed
+            executed = False
+
+            def execute(self):
+                Strategy.executed = True
+
+        class Info:
+            repos = [Repo()]
+
+            def delete_revisions(self, *hashes):
+                assert hashes == ("abc123",)
+                return Strategy()
+
+        monkeypatch.setattr(models_module, "scan_cache_dir", lambda: Info())
+        return Strategy
+
+    def test_delete_frees_a_cached_model_and_reports_bytes(self, client, monkeypatch):
+        strategy = self.fake_cache(monkeypatch, "Qwen/Qwen2.5-1.5B-Instruct", freed=3_000)
+        response = client.post(
+            "/admin/models/delete", json={"model_id": "Qwen/Qwen2.5-1.5B-Instruct"}, headers=auth()
+        )
+        assert response.status_code == 200
+        assert response.json() == {"model_id": "Qwen/Qwen2.5-1.5B-Instruct", "freed_bytes": 3_000}
+        assert strategy.executed
+
+    def test_the_active_model_cannot_be_deleted(self, client, monkeypatch):
+        self.fake_cache(monkeypatch, "tiny/model")
+        response = client.post("/admin/models/delete", json={"model_id": "tiny/model"}, headers=auth())
+        assert response.status_code == 409
+        assert "active" in response.json()["error"]["message"]
+
+    def test_a_model_not_in_the_cache_is_reported(self, client, monkeypatch):
+        self.fake_cache(monkeypatch, "other/one")
+        response = client.post("/admin/models/delete", json={"model_id": "owner/absent"}, headers=auth())
+        assert response.status_code == 404
+
+    def test_delete_needs_the_admin_token(self, client):
+        assert client.post("/admin/models/delete", json={"model_id": "a/b"}).status_code == 401

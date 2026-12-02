@@ -94,3 +94,45 @@ describe("Models page", () => {
     expect(useButtons[1].disabled).toBe(false);
   });
 });
+
+describe("Models page delete", () => {
+  it("offers Delete only for installed, inactive models and removes after confirmation", async () => {
+    const withInstalled = {
+      ...catalog,
+      models: [
+        catalog.models[0],
+        { ...catalog.models[1], installed: true, download: null },
+      ],
+    };
+    const confirmSpy = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirmSpy);
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/catalog") return json(withInstalled);
+      if (url === "/api/admin/delete" && init?.method === "POST") return json({ model_id: "Qwen/Qwen2.5-1.5B-Instruct", freed_bytes: 3_221_225_472 });
+      throw new Error(`unexpected ${url}`);
+    });
+    render(<ModelsPage />);
+    await screen.findByText("Qwen/Qwen2.5-1.5B-Instruct");
+    const table = screen.getByRole("table");
+    const deletes = within(table).getAllByRole("button", { name: "Delete" });
+    expect(deletes).toHaveLength(1);
+    fireEvent.click(deletes[0]);
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("freed 3.0 GB"));
+    expect(confirmSpy).toHaveBeenCalled();
+  });
+
+  it("does not delete when the operator cancels the confirmation", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => false));
+    const withInstalled = { ...catalog, models: [{ ...catalog.models[1], installed: true, download: null }] };
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      if (String(input) === "/api/catalog") return json(withInstalled);
+      throw new Error("delete must not be called");
+    });
+    render(<ModelsPage />);
+    await screen.findByText("Qwen/Qwen2.5-1.5B-Instruct");
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Delete" }));
+    const calls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
+    expect(calls).not.toContain("/api/admin/delete");
+  });
+});

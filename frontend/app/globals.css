@@ -188,3 +188,9 @@ table.models td {
 .badge.ok {
   color: #1e7d34;
 }
+
+button.danger {
+  background: transparent;
+  color: var(--danger);
+  border-color: var(--danger);
+}

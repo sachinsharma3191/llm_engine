@@ -50,6 +50,22 @@ export async function fetchCatalog(): Promise<Catalog> {
   return (await response.json()) as Catalog;
 }
 
+export interface DeleteResult {
+  model_id: string;
+  freed_bytes: number;
+}
+
+/** Remove a downloaded model from disk. Synchronous: the server answers when the files are gone. */
+export async function deleteModel(modelId: string): Promise<DeleteResult> {
+  const response = await fetch("/api/admin/delete", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model_id: modelId }),
+  });
+  if (!response.ok) throw await failure(response);
+  return (await response.json()) as DeleteResult;
+}
+
 export async function startJob(action: "download" | "load", modelId: string): Promise<string> {
   const response = await fetch(`/api/admin/${action}`, {
     method: "POST",
