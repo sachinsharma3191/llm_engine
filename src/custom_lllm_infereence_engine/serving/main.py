@@ -6,6 +6,7 @@ how the offline harness runs the full stack without a model download.
 """
 
 import importlib
+import logging
 import os
 
 from .app import create_app
@@ -21,6 +22,15 @@ def load_builder(spec: str | None):
         raise ValueError("ENGINE_BUILDER must look like module:function")
     return getattr(importlib.import_module(module_name), attribute)
 
+
+# Route the engine's own INFO lines (switch phase timings, cache warnings) to the container log.
+logging.basicConfig(
+    level=os.environ.get("ENGINE_LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logging.getLogger("custom_lllm_infereence_engine").setLevel(
+    os.environ.get("ENGINE_LOG_LEVEL", "INFO")
+)
 
 app = create_app(
     ServingSettings.from_env(), builder=load_builder(os.environ.get("ENGINE_BUILDER"))
