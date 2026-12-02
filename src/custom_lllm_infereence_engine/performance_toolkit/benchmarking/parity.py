@@ -118,7 +118,46 @@ def run_checks(
     checks.append(
         _logits_check(model, tokenizer, prompts[0], dtype, device, max_new_tokens)
     )
+    checks.append(
+        _speculative_check(model, tokenizer, prompts, dense_ids, max_new_tokens)
+    )
     return checks
+
+
+def weak_draft_of(
+    model: torch.nn.Module, seed: int = 1, scale: float = 0.2
+) -> torch.nn.Module:
+    """A deliberately different copy of the target, so speculation has real rejections to handle."""
+    import copy
+
+    draft = copy.deepcopy(model).eval()
+    generator = torch.Generator().manual_seed(seed)
+    with torch.no_grad():
+        for parameter in draft.parameters():
+            noise = torch.randn(parameter.shape, generator=generator)
+            parameter.add_(noise.to(parameter.dtype) * scale)
+    return draft
+
+
+def _speculative_check(model, tokenizer, prompts, dense_ids, max_new_tokens) -> dict:
+    from custom_lllm_infereence_engine.engine.speculative import (
+        SpeculativeConfig,
+        SpeculativeDecoder,
+    )
+
+    draft = weak_draft_of(model)
+    decoder = SpeculativeDecoder(
+        model,
+        draft,
+        tokenizer,
+        SpeculativeConfig(enabled=True, num_draft_tokens=3),
+        context_limit=model.config.max_position_embeddings,
+    )
+    ids = []
+    for index, prompt in enumerate(prompts):
+        result = decoder.generate(_request(prompt, max_new_tokens, f"sp{index}"))
+        ids.append(list(result.generated_token_ids))
+    return _ids_check("speculative_vs_dense_greedy_ids", dense_ids, ids)
 
 
 def _ids_check(name: str, reference: list, candidate: list) -> dict:

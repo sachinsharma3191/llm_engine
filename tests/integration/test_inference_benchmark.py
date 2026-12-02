@@ -517,6 +517,7 @@ class TestParityAndProfiles:
             "batched_vs_dense_greedy_ids",
             "disaggregated_vs_dense_greedy_ids",
             "cached_vs_reference_logits",
+            "speculative_vs_dense_greedy_ids",
         }
         assert all(check["status"] == "pass" for check in checks), checks
 
