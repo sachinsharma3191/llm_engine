@@ -42,6 +42,16 @@ FINISH_REASONS = {
 }
 
 
+def _chat_choice(choice: dict, streaming: bool) -> dict:
+    """Chat clients read ``message`` (JSON) or ``delta`` (SSE) rather than ``text``."""
+    text = choice.pop("text", "")
+    if streaming:
+        choice["delta"] = {"content": text} if text else {}
+    else:
+        choice["message"] = {"role": "assistant", "content": text}
+    return choice
+
+
 class ApiError(Exception):
     def __init__(self, status: int, kind: str, message: str) -> None:
         super().__init__(message)
@@ -276,19 +286,15 @@ def create_app(
         if reason is FinishReason.FAILED:
             raise ApiError(500, "engine_error", error or "generation failed")
         prompt_tokens = len(current.bundle.tokenizer.encode(text).input_ids)
+        choices = [{"index": 0, "text": "".join(parts), "finish_reason": FINISH_REASONS[reason], "token_ids": tokens}]
+        if kind == "chat.completion":
+            choices = [_chat_choice(choices[0], streaming=False)]
         return {
             "id": req_id,
             "object": kind,
             "created": created,
             "model": model_id,
-            "choices": [
-                {
-                    "index": 0,
-                    "text": "".join(parts),
-                    "finish_reason": FINISH_REASONS[reason],
-                    "token_ids": tokens,
-                }
-            ],
+            "choices": choices,
             "usage": {
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": len(tokens),
@@ -320,20 +326,16 @@ def create_app(
             item = await stream.queue.get()
             if item[0] == "token":
                 if item[2]:
+                    chunk_choice = {"index": 0, "text": item[2], "finish_reason": None, "token_id": item[1]}
+                    if kind == "chat.completion":
+                        chunk_choice = _chat_choice(chunk_choice, streaming=True)
                     yield frame(
                         {
                             "id": req_id,
-                            "object": kind,
+                            "object": "chat.completion.chunk" if kind == "chat.completion" else kind,
                             "created": created,
                             "model": model_id,
-                            "choices": [
-                                {
-                                    "index": 0,
-                                    "text": item[2],
-                                    "finish_reason": None,
-                                    "token_id": item[1],
-                                }
-                            ],
+                            "choices": [chunk_choice],
                         }
                     )
                 continue
@@ -345,19 +347,16 @@ def create_app(
                     event="error",
                 )
             else:
+                final_choice = {"index": 0, "text": tail, "finish_reason": FINISH_REASONS[reason]}
+                if kind == "chat.completion":
+                    final_choice = _chat_choice(final_choice, streaming=True)
                 yield frame(
                     {
                         "id": req_id,
-                        "object": kind,
+                        "object": "chat.completion.chunk" if kind == "chat.completion" else kind,
                         "created": created,
                         "model": model_id,
-                        "choices": [
-                            {
-                                "index": 0,
-                                "text": tail,
-                                "finish_reason": FINISH_REASONS[reason],
-                            }
-                        ],
+                        "choices": [final_choice],
                     }
                 )
             yield frame("[DONE]")
@@ -374,6 +373,8 @@ def create_app(
                 "this tokenizer ships no chat template",
             )
         messages = [{"role": m.role, "content": m.content} for m in body.messages]
+        if not any(message["role"] == "system" for message in messages) and settings.system_prompt:
+            messages.insert(0, {"role": "system", "content": settings.system_prompt})
         text = tokenizer.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True
         )

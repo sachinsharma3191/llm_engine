@@ -409,3 +409,59 @@ class TestConcurrencyAndDisconnect:
             assert runtime.bundle.service.terminals.by_reason.get("cancelled") == 1
         finally:
             server.stop()
+
+
+class TestChatShape:
+    """Chat responses use message/delta, and the guard system prompt reaches the template."""
+
+    @pytest.fixture
+    def chat_client(self, tokenizer):
+        from transformers import PreTrainedTokenizerFast  # noqa: F401 - loaded via the tokenizer below
+
+        templated = TokenizerManager(TokenizerConfig(tokenizer.config.model_id, local_files_only=True))
+        templated.tokenizer.chat_template = (
+            "{% for m in messages %}[{{ m['role'] }}]{{ m['content'] }}{% endfor %}"
+            "{% if add_generation_prompt %}[assistant]{% endif %}"
+        )
+        app = create_app(settings(system_prompt=""), builder=make_builder(templated))
+        with TestClient(app) as test_client:
+            wait_until_ready(test_client)
+            yield test_client
+
+    def test_non_streaming_chat_returns_a_message(self, chat_client):
+        body = chat_client.post(
+            "/v1/chat/completions",
+            json={"messages": [{"role": "user", "content": "hi"}], "max_tokens": 3},
+        ).json()
+        choice = body["choices"][0]
+        assert body["object"] == "chat.completion"
+        assert choice["message"]["role"] == "assistant" and "text" not in choice
+
+    def test_the_guard_system_prompt_is_inserted_when_configured(self, tokenizer):
+        templated = TokenizerManager(TokenizerConfig(tokenizer.config.model_id, local_files_only=True))
+        templated.tokenizer.chat_template = (
+            "{% for m in messages %}[{{ m['role'] }}]{{ m['content'] }}{% endfor %}"
+            "{% if add_generation_prompt %}[assistant]{% endif %}"
+        )
+        message = [{"role": "user", "content": "q"}]
+        counts = {}
+        for name, prompt in (("off", ""), ("on", "GUARD")):
+            app = create_app(settings(system_prompt=prompt), builder=make_builder(templated))
+            with TestClient(app) as test_client:
+                wait_until_ready(test_client)
+                body = test_client.post("/v1/chat/completions", json={"messages": message, "max_tokens": 2}).json()
+                counts[name] = body["usage"]["prompt_tokens"]
+        assert counts["on"] > counts["off"]
+
+    def test_streaming_chat_uses_deltas(self, chat_client):
+        import json as _json
+
+        with chat_client.stream(
+            "POST",
+            "/v1/chat/completions",
+            json={"messages": [{"role": "user", "content": "go"}], "max_tokens": 3, "stream": True},
+        ) as response:
+            frames = [line[6:] for line in response.iter_lines() if line.startswith("data: ")]
+        chunks = [_json.loads(f) for f in frames[:-1]]
+        assert chunks and all(c["object"] == "chat.completion.chunk" for c in chunks)
+        assert all("delta" in c["choices"][0] for c in chunks)

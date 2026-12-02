@@ -4,6 +4,14 @@ import os
 from dataclasses import dataclass
 
 
+DEFAULT_SYSTEM_PROMPT = (
+    "You are a careful assistant. Answer only from what you know with confidence. "
+    "If a question contains a false premise, a wrong date, or an event you do not recognise, "
+    "say so plainly instead of guessing. Never invent names, dates, numbers or sources. "
+    "If you are not sure, say you do not know."
+)
+
+
 @dataclass(frozen=True)
 class ServingSettings:
     model_id: str = "Qwen/Qwen2.5-0.5B"
@@ -23,6 +31,8 @@ class ServingSettings:
     stream_idle_timeout_seconds: float = 60.0
     # Admin endpoints (drain, resume) are disabled unless a token is configured.
     admin_token: str | None = None
+    # Prepended to chat requests that do not bring their own system message.
+    system_prompt: str = DEFAULT_SYSTEM_PROMPT
 
     def __post_init__(self) -> None:
         for name in (
@@ -75,4 +85,5 @@ class ServingSettings:
                 "STREAM_IDLE_SECONDS", float, base.stream_idle_timeout_seconds
             ),
             admin_token=read("ADMIN_TOKEN", str, base.admin_token),
+            system_prompt=read("SYSTEM_PROMPT", str, base.system_prompt),
         )
