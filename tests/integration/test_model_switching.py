@@ -27,6 +27,12 @@ def tokenizer(tmp_path_factory):
     )
 
 
+@pytest.fixture(autouse=True)
+def no_network_downloads(monkeypatch):
+    """Switches to uncached models download first; tests stub the download so nothing reaches the Hub."""
+    monkeypatch.setattr(models_module, "snapshot_download", lambda **kwargs: "/stubbed")
+
+
 @pytest.fixture
 def client(tokenizer, monkeypatch):
     monkeypatch.setattr(

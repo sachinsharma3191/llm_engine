@@ -50,6 +50,7 @@ class ModelLoader:
         precision: PrecisionType,
         quantization: QuantizationManager | None = None,
         revision: str | None = None,
+        local_files_only: bool = False,
     ) -> LoadedModel:
         """Load a model at a precision, optionally applying a quantization policy.
 
@@ -73,7 +74,9 @@ class ModelLoader:
         dtype = PrecisionManager.get_dtype(precision)
 
         # 2. Read model configuration.
-        config = ModelConfigLoader.load(model_id, revision=revision)
+        config = ModelConfigLoader.load(
+            model_id, revision=revision, local_files_only=local_files_only
+        )
 
         # 3. Load model weights.
         # The same revision reads the configuration and the weights, so a
@@ -81,6 +84,7 @@ class ModelLoader:
         model = AutoModelForCausalLM.from_pretrained(
             model_id,
             revision=revision,
+            local_files_only=local_files_only,
             dtype=dtype,
             device_map={"": str(device)},
             low_cpu_mem_usage=True,

@@ -34,10 +34,18 @@ def build_default_bundle(settings: ServingSettings) -> ServiceBundle:
         else DeviceManager.detect_device()
     )
     loaded = ModelLoader.load(
-        settings.model_id, device, _DTYPES[settings.dtype], revision=settings.revision
+        settings.model_id,
+        device,
+        _DTYPES[settings.dtype],
+        revision=settings.revision,
+        local_files_only=settings.local_files_only,
     )
     tokenizer = TokenizerManager(
-        TokenizerConfig(settings.model_id, revision=settings.revision)
+        TokenizerConfig(
+            settings.model_id,
+            revision=settings.revision,
+            local_files_only=settings.local_files_only,
+        )
     )
     spec = KVCacheSpec.from_model_config(
         loaded.model.config,

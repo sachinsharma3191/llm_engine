@@ -143,7 +143,9 @@ class ModelConfigLoader:
     )
 
     @staticmethod
-    def load(model_id: str, revision: str | None = None) -> ModelConfig:
+    def load(
+        model_id: str, revision: str | None = None, local_files_only: bool = False
+    ) -> ModelConfig:
         """Read a model's configuration, optionally pinned to a revision.
 
         ``revision`` exists so a benchmark can state which commit of a model
@@ -155,6 +157,7 @@ class ModelConfigLoader:
             repo_id=model_id,
             filename="config.json",
             revision=revision,
+            local_files_only=local_files_only,
         )
 
         with open(config_path, "r", encoding="utf-8") as file:

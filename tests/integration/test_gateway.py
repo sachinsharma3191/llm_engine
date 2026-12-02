@@ -53,6 +53,14 @@ def gateway(model_service):
         yield client
 
 
+
+@pytest.fixture(autouse=True)
+def no_network_downloads(monkeypatch):
+    """A switch to an uncached model downloads first; stub it so tests never reach the Hub."""
+    from custom_lllm_infereence_engine.serving import models as models_module
+
+    monkeypatch.setattr(models_module, "snapshot_download", lambda **kwargs: "/stubbed")
+
 class TestForwarding:
 
     def test_completion_through_the_gateway_matches_the_model_service(

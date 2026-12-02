@@ -285,12 +285,21 @@ class ModelManager:
             previous = self._active()
             timings: dict[str, float] = {}
             try:
+                # A model that is not cached is downloaded first, so the build never reaches the network.
+                if model_id not in self.installed_ids():
+                    started = time.perf_counter()
+                    snapshot_download(repo_id=model_id, allow_patterns=ALLOW)
+                    timings["download"] = time.perf_counter() - started
+                    if self._cache is not None:
+                        self._cache.delete("installed")
                 started = time.perf_counter()
                 self._release()
                 timings["release"] = time.perf_counter() - started
                 try:
                     started = time.perf_counter()
-                    bundle = self._builder(replace(self._settings, model_id=model_id))
+                    bundle = self._builder(
+                        replace(self._settings, model_id=model_id, local_files_only=True)
+                    )
                     timings["build"] = time.perf_counter() - started
                 except Exception:
                     if previous:  # put the previous model back before reporting the failure

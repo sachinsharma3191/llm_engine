@@ -35,6 +35,8 @@ class ServingSettings:
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     # SQLite file for model jobs and the active model. ":memory:" is for tests only.
     state_db: str = "engine-state.sqlite3"
+    # Build from the local Hugging Face cache only. Set by the model manager after a download.
+    local_files_only: bool = False
     # Optional Redis URL for control-plane caching. Empty means no cache.
     cache_url: str | None = None
 
