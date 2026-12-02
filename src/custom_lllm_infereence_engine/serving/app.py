@@ -1,0 +1,362 @@
+"""FastAPI application factory. Engine core never imports this module.
+
+Endpoints:
+  GET  /health/live        process and runtime thread are alive
+  GET  /health/ready       accepting work, with the effective device and dtype
+  GET  /v1/models          the served model
+  POST /v1/completions     non-streaming JSON, or SSE with ``stream: true``
+  POST /v1/chat/completions  only when the tokenizer ships a chat template
+  GET  /metrics            Prometheus text
+
+Errors use one shape: ``{"error": {"type": ..., "message": ...}}``.
+"""
+
+import asyncio
+import json
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+
+from custom_lllm_infereence_engine.engine.runtime.engine import FinishReason
+from custom_lllm_infereence_engine.engine.runtime.request import (
+    InferenceRequest,
+    SamplingParams,
+)
+from custom_lllm_infereence_engine.engine.scheduler import QueueFullError
+from custom_lllm_infereence_engine.reliability import NotAcceptingError
+
+from .runtime import EngineRuntime, ServiceBundle
+from .schemas import ChatCompletionRequest, CompletionRequest
+from .settings import ServingSettings
+
+FINISH_REASONS = {
+    FinishReason.EOS: "stop",
+    FinishReason.LENGTH: "length",
+    FinishReason.CANCELLED: "cancelled",
+    FinishReason.TIMEOUT: "timeout",
+}
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, kind: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.kind = kind
+        self.message = message
+
+
+def _error(status: int, kind: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        {"error": {"type": kind, "message": message}}, status_code=status
+    )
+
+
+def create_app(
+    settings: ServingSettings | None = None,
+    *,
+    builder: Callable[[ServingSettings], ServiceBundle] | None = None,
+) -> FastAPI:
+    settings = settings or ServingSettings()
+    if builder is None:
+        from .builder import build_default_bundle
+
+        builder = build_default_bundle
+
+    state: dict = {"runtime": None, "semaphore": None, "startup_error": None}
+
+    async def load() -> None:
+        """Build the engine in the background so health endpoints answer while it loads."""
+        try:
+            bundle = await asyncio.to_thread(builder, settings)
+            state["runtime"] = EngineRuntime(bundle)
+            state["semaphore"] = asyncio.Semaphore(settings.max_concurrent_requests)
+        except Exception as exc:  # noqa: BLE001 - reported by readiness, never hidden
+            state["startup_error"] = f"{type(exc).__name__}: {exc}"
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        loader = asyncio.create_task(load())
+        state["loader"] = loader
+        yield
+        if not loader.done():
+            loader.cancel()
+        if state["runtime"] is not None:
+            state["runtime"].stop()
+
+    app = FastAPI(title="custom-lllm-infereence-engine", lifespan=lifespan)
+    app.state.engine = state
+
+    @app.exception_handler(ApiError)
+    async def _api_error(request: Request, exc: ApiError):
+        return _error(exc.status, exc.kind, exc.message)
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation(request: Request, exc: RequestValidationError):
+        message = "; ".join(
+            f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()
+        )
+        return _error(400, "invalid_request", message)
+
+    def runtime() -> EngineRuntime:
+        current = state["runtime"]
+        if current is None:
+            raise ApiError(
+                503, "not_ready", state["startup_error"] or "engine is starting"
+            )
+        return current
+
+    @app.get("/health/live")
+    async def live():
+        current = state["runtime"]
+        if current is None and state["startup_error"] is None:
+            return JSONResponse({"live": True, "state": "starting"})
+        alive = current is not None and current.alive
+        return JSONResponse({"live": alive}, status_code=200 if alive else 503)
+
+    @app.get("/health/ready")
+    async def ready():
+        current = state["runtime"]
+        if current is None:
+            return JSONResponse(
+                {"ready": False, "reasons": [state["startup_error"] or "starting"]},
+                status_code=503,
+            )
+        health = current.bundle.service.health()
+        body = {
+            **health,
+            "model": current.bundle.model_id,
+            "device": current.bundle.device,
+            "dtype": current.bundle.dtype,
+        }
+        return JSONResponse(body, status_code=200 if health["ready"] else 503)
+
+    @app.get("/v1/models")
+    async def models():
+        current = runtime()
+        return {
+            "object": "list",
+            "data": [
+                {
+                    "id": current.bundle.model_id,
+                    "object": "model",
+                    "owned_by": "local",
+                    "device": current.bundle.device,
+                    "dtype": current.bundle.dtype,
+                }
+            ],
+        }
+
+    @app.get("/metrics")
+    async def metrics():
+        return PlainTextResponse(runtime().bundle.service.registry.render())
+
+    def build_request(text: str, body) -> InferenceRequest:
+        if len(text) > settings.max_prompt_chars:
+            raise ApiError(
+                400,
+                "invalid_request",
+                f"prompt exceeds {settings.max_prompt_chars} characters",
+            )
+        if body.max_tokens > settings.max_new_tokens_limit:
+            raise ApiError(
+                400,
+                "invalid_request",
+                f"max_tokens exceeds {settings.max_new_tokens_limit}",
+            )
+        return InferenceRequest(
+            prompt=text,
+            request_id=f"cmpl-{uuid.uuid4().hex}",
+            sampling_params=SamplingParams(
+                temperature=body.temperature,
+                top_k=body.top_k,
+                top_p=body.top_p,
+                max_new_tokens=body.max_tokens,
+            ),
+        )
+
+    async def admit(body, text: str):
+        """Take a concurrency slot and submit. The caller releases the slot when the response ends."""
+        current = runtime()
+        semaphore = state["semaphore"]
+        if semaphore.locked():
+            raise ApiError(429, "overloaded", "too many concurrent requests")
+        await semaphore.acquire()
+        try:
+            req = build_request(text, body)
+            deadline = body.timeout_seconds or settings.default_deadline_seconds
+            stream = await current.submit(
+                req,
+                seed=body.seed,
+                deadline_seconds=deadline,
+                loop=asyncio.get_running_loop(),
+            )
+        except QueueFullError as exc:
+            semaphore.release()
+            raise ApiError(429, "overloaded", str(exc)) from exc
+        except NotAcceptingError as exc:
+            semaphore.release()
+            raise ApiError(503, "draining", str(exc)) from exc
+        except BaseException:
+            semaphore.release()
+            raise
+        return req.request_id, stream, current
+
+    @app.post("/v1/completions")
+    async def completions(body: CompletionRequest, request: Request):
+        return await _respond(request, body, body.prompt, "text_completion")
+
+    async def _respond(request: Request, body, text: str, kind: str):
+        req_id, stream, current = await admit(body, text)
+        created = int(time.time())
+        model_id = settings.model_id
+        semaphore = state["semaphore"]
+        if body.stream:
+            return StreamingResponse(
+                _release_after(
+                    _sse(request, stream, req_id, current, kind, created, model_id),
+                    semaphore,
+                    stream,
+                    req_id,
+                    current,
+                ),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache"},
+            )
+        finished = False
+        try:
+            tokens: list[int] = []
+            parts: list[str] = []
+            idle = settings.stream_idle_timeout_seconds
+            while True:
+                try:
+                    item = await asyncio.wait_for(stream.queue.get(), timeout=idle)
+                except asyncio.TimeoutError:
+                    await current.cancel(req_id)
+                    finished = True
+                    raise ApiError(
+                        504, "timeout", "no progress within the idle timeout"
+                    )
+                if item[0] == "token":
+                    tokens.append(item[1])
+                    parts.append(item[2])
+                    continue
+                _, reason, tail, error = item
+                parts.append(tail)
+                finished = True
+                break
+        finally:
+            if not finished:
+                current.cancel_nowait(req_id)  # the client went away mid-request
+            semaphore.release()
+        if reason is FinishReason.FAILED:
+            raise ApiError(500, "engine_error", error or "generation failed")
+        prompt_tokens = len(current.bundle.tokenizer.encode(text).input_ids)
+        return {
+            "id": req_id,
+            "object": kind,
+            "created": created,
+            "model": model_id,
+            "choices": [
+                {
+                    "index": 0,
+                    "text": "".join(parts),
+                    "finish_reason": FINISH_REASONS[reason],
+                    "token_ids": tokens,
+                }
+            ],
+            "usage": {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": len(tokens),
+                "total_tokens": prompt_tokens + len(tokens),
+            },
+        }
+
+    async def _release_after(events, semaphore, stream, req_id, current):
+        """Own the concurrency slot for the stream's life. Any early end cancels the request.
+
+        Cancellation here is fire-and-forget: this runs while the connection is
+        already gone, and awaiting inside a closing generator is not reliable.
+        """
+        try:
+            async for chunk in events:
+                yield chunk
+        finally:
+            if not stream.finished:
+                current.cancel_nowait(req_id)
+            semaphore.release()
+
+    async def _sse(request, stream, req_id, current, kind, created, model_id):
+        def frame(payload: dict | str, event: str | None = None) -> str:
+            data = payload if isinstance(payload, str) else json.dumps(payload)
+            prefix = f"event: {event}\n" if event else ""
+            return f"{prefix}data: {data}\n\n"
+
+        while True:
+            item = await stream.queue.get()
+            if item[0] == "token":
+                if item[2]:
+                    yield frame(
+                        {
+                            "id": req_id,
+                            "object": kind,
+                            "created": created,
+                            "model": model_id,
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "text": item[2],
+                                    "finish_reason": None,
+                                    "token_id": item[1],
+                                }
+                            ],
+                        }
+                    )
+                continue
+            _, reason, tail, error = item
+            stream.finished = True
+            if reason is FinishReason.FAILED:
+                yield frame(
+                    {"type": "engine_error", "message": error or "generation failed"},
+                    event="error",
+                )
+            else:
+                yield frame(
+                    {
+                        "id": req_id,
+                        "object": kind,
+                        "created": created,
+                        "model": model_id,
+                        "choices": [
+                            {
+                                "index": 0,
+                                "text": tail,
+                                "finish_reason": FINISH_REASONS[reason],
+                            }
+                        ],
+                    }
+                )
+            yield frame("[DONE]")
+            return
+
+    @app.post("/v1/chat/completions")
+    async def chat(body: ChatCompletionRequest, request: Request):
+        current = runtime()
+        tokenizer = current.bundle.tokenizer.tokenizer
+        if not getattr(tokenizer, "chat_template", None):
+            raise ApiError(
+                501,
+                "chat_template_unavailable",
+                "this tokenizer ships no chat template",
+            )
+        messages = [{"role": m.role, "content": m.content} for m in body.messages]
+        text = tokenizer.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True
+        )
+        return await _respond(request, body, text, "chat.completion")
+
+    return app

@@ -73,6 +73,7 @@ class ReliableService:
         self._terminal: set[str] = set()
         self._last_progress = clock()
         self._drain_started: float | None = None
+        self._outbox: list = []
         self.terminals = TerminalCounts()
         self.registry = registry or Registry()
         self._requests = self.registry.counter(
@@ -160,6 +161,7 @@ class ReliableService:
     # ------------------------------------------------------------------
 
     def step(self) -> list:
+        """Run one scheduler iteration. Returns token events, then every terminal event."""
         now = self._clock()
         self._expire_deadlines(now)
         events = list(self._scheduler.step())
@@ -168,6 +170,13 @@ class ReliableService:
             if isinstance(event, FinishEvent):
                 self._on_finish(event)
         self._refresh_gauges()
+        return [
+            event for event in events if not isinstance(event, FinishEvent)
+        ] + self.drain_events()
+
+    def drain_events(self) -> list:
+        """Terminal events produced outside ``step`` (cancel, deadline, drain, restart), in order."""
+        events, self._outbox = self._outbox, []
         return events
 
     def run_until_idle(self, max_steps: int = 100_000) -> None:
@@ -221,6 +230,7 @@ class ReliableService:
         if rid in self._terminal:
             raise RuntimeError(f"second terminal event for {rid}")
         self._terminal.add(rid)
+        self._outbox.append(FinishEvent(rid, reason))
         tracked = self._tracked.pop(rid, None)
         outcome = {
             FinishReason.EOS: "completed",

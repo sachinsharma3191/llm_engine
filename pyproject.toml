@@ -35,6 +35,18 @@ learning-lab = [
     "httpx>=0.28.0",
 ]
 
+# HTTP serving for the engine. Separate from learning-lab on purpose:
+# importing custom_lllm_infereence_engine.engine never needs these packages.
+#
+#   uv sync --extra serving
+#
+serving = [
+    "fastapi>=0.120.0",
+    "uvicorn[standard]>=0.40.0",
+    "pydantic>=2.10.0",
+    "httpx>=0.28.0",
+]
+
 [project.scripts]
 custom-lllm-infereence-engine = "custom_lllm_infereence_engine:main"
 learning-lab = "custom_lllm_infereence_engine.learning_lab.main:run"

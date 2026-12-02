@@ -1,0 +1,64 @@
+"""Serving configuration. Read from the environment with explicit defaults."""
+
+import os
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ServingSettings:
+    model_id: str = "Qwen/Qwen2.5-0.5B"
+    revision: str | None = None
+    device: str | None = None  # None: auto-detect
+    dtype: str = "float32"
+    block_size: int = 16
+    num_blocks: int = 512
+    max_active_sequences: int = 8
+    max_waiting: int = 64
+    max_tokens_per_step: int = 256
+    prefill_chunk_size: int = 128
+    max_concurrent_requests: int = 32
+    max_prompt_chars: int = 32_768
+    max_new_tokens_limit: int = 1024
+    default_deadline_seconds: float | None = 120.0
+    stream_idle_timeout_seconds: float = 60.0
+
+    def __post_init__(self) -> None:
+        for name in (
+            "block_size",
+            "num_blocks",
+            "max_active_sequences",
+            "max_waiting",
+            "max_tokens_per_step",
+            "prefill_chunk_size",
+            "max_concurrent_requests",
+            "max_prompt_chars",
+            "max_new_tokens_limit",
+        ):
+            if type(getattr(self, name)) is not int or getattr(self, name) < 1:
+                raise ValueError(f"{name} must be a positive integer")
+        if self.dtype not in ("float32", "float16", "bfloat16"):
+            raise ValueError("dtype must be float32, float16 or bfloat16")
+
+    @classmethod
+    def from_env(cls, prefix: str = "ENGINE_") -> "ServingSettings":
+        def read(name, cast, default):
+            raw = os.environ.get(prefix + name)
+            return default if raw is None or raw == "" else cast(raw)
+
+        base = cls()
+        return cls(
+            model_id=read("MODEL_ID", str, base.model_id),
+            revision=read("REVISION", str, base.revision),
+            device=read("DEVICE", str, base.device),
+            dtype=read("DTYPE", str, base.dtype),
+            block_size=read("BLOCK_SIZE", int, base.block_size),
+            num_blocks=read("NUM_BLOCKS", int, base.num_blocks),
+            max_active_sequences=read("MAX_ACTIVE", int, base.max_active_sequences),
+            max_waiting=read("MAX_WAITING", int, base.max_waiting),
+            max_concurrent_requests=read(
+                "MAX_CONCURRENT", int, base.max_concurrent_requests
+            ),
+            default_deadline_seconds=read(
+                "DEADLINE_SECONDS", float, base.default_deadline_seconds
+            ),
+        )
