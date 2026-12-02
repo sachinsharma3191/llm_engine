@@ -106,6 +106,12 @@ export async function generate(
 export async function listModels(url: string = MODELS_PATH): Promise<ModelInfo[]> {
   const response = await fetch(url);
   if (!response.ok) throw await readError(response);
-  const body = (await response.json()) as { data?: Array<{ id: string; chat_template?: boolean }> };
-  return (body.data ?? []).map((model) => ({ id: model.id, chatTemplate: model.chat_template === true }));
+  const body = (await response.json()) as {
+    data?: Array<{ id: string; chat?: boolean; chat_template?: boolean }>;
+  };
+  // ``chat`` is the catalog's tuning; fall back to the template only for models it does not list.
+  return (body.data ?? []).map((model) => ({
+    id: model.id,
+    chatTemplate: model.chat ?? model.chat_template === true,
+  }));
 }

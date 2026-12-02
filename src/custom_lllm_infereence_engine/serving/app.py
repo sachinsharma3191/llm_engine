@@ -44,6 +44,13 @@ FINISH_REASONS = {
 }
 
 
+def _is_chat_model(model_id: str, has_template: bool) -> bool:
+    from .catalog import find
+
+    entry = find(model_id)
+    return entry.chat if entry is not None else has_template
+
+
 def _chat_choice(choice: dict, streaming: bool) -> dict:
     """Chat clients read ``message`` (JSON) or ``delta`` (SSE) rather than ``text``."""
     text = choice.pop("text", "")
@@ -314,6 +321,18 @@ def create_app(
                         getattr(
                             current.bundle.tokenizer.tokenizer, "chat_template", None
                         )
+                    ),
+                    # Chat-tuned models use the chat endpoint. A base model can carry a chat
+                    # template yet degenerate under it, so the catalog's tuning decides.
+                    "chat": _is_chat_model(
+                        current.bundle.model_id,
+                        bool(
+                            getattr(
+                                current.bundle.tokenizer.tokenizer,
+                                "chat_template",
+                                None,
+                            )
+                        ),
                     ),
                     "device": current.bundle.device,
                     "dtype": current.bundle.dtype,
