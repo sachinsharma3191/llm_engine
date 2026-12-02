@@ -194,3 +194,29 @@ button.danger {
   color: var(--danger);
   border-color: var(--danger);
 }
+
+.status-panel {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin: 1rem 0;
+}
+
+.status-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0;
+}
+
+.status-grid dt {
+  color: var(--muted);
+}
+
+.status-grid dd {
+  margin: 0;
+}
+
+table.jobs {
+  margin-top: 0.75rem;
+}

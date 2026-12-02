@@ -8,6 +8,7 @@ rolls back to the previous model if the new one fails.
 """
 
 import fnmatch
+import json
 import logging
 import re
 import threading
@@ -300,6 +301,10 @@ class ModelManager:
                 started = time.perf_counter()
                 self._install(bundle)
                 timings["install"] = time.perf_counter() - started
+                self._store.set_state(
+                    "last_switch",
+                    json.dumps({"model_id": model_id, "finished": time.time(), **timings}),
+                )
                 log.info(
                     "switched to %s: %s",
                     model_id,

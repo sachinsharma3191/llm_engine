@@ -236,3 +236,23 @@ class TestDelete:
 
     def test_delete_needs_the_admin_token(self, client):
         assert client.post("/admin/models/delete", json={"model_id": "a/b"}).status_code == 401
+
+
+class TestStatus:
+
+    def test_status_reports_services_disk_and_recent_jobs(self, client):
+        body = client.get("/v1/status").json()
+        assert body["active"] == "tiny/model"
+        assert body["state_db"]["backend"] == "sqlite" and body["state_db"]["reachable"] is True
+        assert body["cache"] == {"enabled": False, "reachable": False}
+        assert body["disk"]["total_bytes"] > 0 or body["disk"] is None
+        assert isinstance(body["recent_jobs"], list)
+
+    def test_a_completed_switch_shows_its_phase_timings(self, client):
+        job_id = client.post("/admin/models/load", json={"model_id": "other/status-model"}, headers=auth()).json()["job_id"]
+        wait_job(client, job_id)
+        last = client.get("/v1/status").json()["last_switch"]
+        assert last["model_id"] == "other/status-model"
+        assert {"release", "build", "install"} <= set(last)
+        jobs = client.get("/v1/status").json()["recent_jobs"]
+        assert any(job["kind"] == "load" and job["model_id"] == "other/status-model" for job in jobs)

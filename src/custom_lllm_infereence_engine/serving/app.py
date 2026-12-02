@@ -12,6 +12,7 @@ Errors use one shape: ``{"error": {"type": ..., "message": ...}}``.
 """
 
 import asyncio
+import os
 from dataclasses import replace
 import json
 import time
@@ -174,6 +175,33 @@ def create_app(
         cache=cache,
     )
     state["manager"] = manager
+
+    @app.get("/v1/status")
+    async def status():
+        """One view for the console: what is active, what is in flight, and what the services can reach."""
+        import json as _json
+        import shutil
+
+        from huggingface_hub.constants import HF_HUB_CACHE
+
+        current = state["runtime"]
+        last = store.get_state("last_switch")
+        disk = shutil.disk_usage(HF_HUB_CACHE) if os.path.isdir(HF_HUB_CACHE) else None
+        return {
+            "active": current.bundle.model_id if current else None,
+            "loading": manager.loading,
+            "last_error": manager.last_error,
+            "state_db": {"backend": store.backend_name, "reachable": store.ping()},
+            "cache": {"enabled": settings.cache_url is not None, "reachable": cache.ping()},
+            "disk": (
+                {"free_bytes": disk.free, "total_bytes": disk.total} if disk else None
+            ),
+            "last_switch": _json.loads(last) if last else None,
+            "recent_jobs": [
+                {k: job[k] for k in ("id", "kind", "model_id", "status", "progress", "error", "created", "finished")}
+                for job in store.list_jobs(limit=8)
+            ],
+        }
 
     @app.get("/v1/catalog")
     async def catalog():

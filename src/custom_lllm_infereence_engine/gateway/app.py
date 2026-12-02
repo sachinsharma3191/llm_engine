@@ -117,6 +117,10 @@ def create_gateway(upstream: str, *, timeout_seconds: float = 600.0) -> FastAPI:
     async def catalog():
         return await send_json("GET", "/v1/catalog")
 
+    @app.get("/v1/status")
+    async def status():
+        return await send_json("GET", "/v1/status")
+
     @app.get("/metrics")
     async def metrics():
         return await send_json("GET", "/metrics")

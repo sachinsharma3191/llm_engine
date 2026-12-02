@@ -35,6 +35,14 @@ UPDATABLE = frozenset({"status", "progress", "error", "finished"})
 
 class _BaseStore:
     placeholder = "?"
+    backend_name = "unknown"
+
+    def ping(self) -> bool:
+        try:
+            self._query("SELECT 1 AS ok" if self.placeholder == "%s" else "SELECT 1 AS ok")
+            return True
+        except Exception:  # noqa: BLE001 - reported as unreachable, never raised to status
+            return False
 
     def _query(self, sql: str, params: tuple = ()):
         raise NotImplementedError
@@ -97,6 +105,7 @@ class _BaseStore:
 
 class SqliteJobStore(_BaseStore):
     placeholder = "?"
+    backend_name = "sqlite"
 
     def __init__(self, path: str = ":memory:") -> None:
         self._lock = threading.Lock()
@@ -119,6 +128,7 @@ class PostgresJobStore(_BaseStore):
     """Postgres over one autocommit connection, guarded by a lock. Reconnects once on failure."""
 
     placeholder = "%s"
+    backend_name = "postgres"
 
     def __init__(self, url: str) -> None:
         import psycopg

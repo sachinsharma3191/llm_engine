@@ -136,3 +136,33 @@ describe("Models page delete", () => {
     expect(calls).not.toContain("/api/admin/delete");
   });
 });
+
+describe("Models page status panel", () => {
+  it("shows service connections, free disk, phase timings and recent jobs", async () => {
+    const status = {
+      active: "Qwen/Qwen2.5-0.5B-Instruct",
+      loading: null,
+      last_error: null,
+      state_db: { backend: "postgres", reachable: true },
+      cache: { enabled: true, reachable: false },
+      disk: { free_bytes: 5 * 1024 ** 3, total_bytes: 100 * 1024 ** 3 },
+      last_switch: { model_id: "Qwen/Qwen2.5-0.5B-Instruct", finished: 1, release: 0.1, build: 1.4, install: 0.02 },
+      recent_jobs: [
+        { id: "a".repeat(32), kind: "download", model_id: "owner/m", status: "running", progress: 0.42, error: null, created: 1, finished: null },
+      ],
+    };
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/catalog") return json(catalog);
+      if (url === "/api/status") return json(status);
+      throw new Error(`unexpected ${url}`);
+    });
+    render(<ModelsPage />);
+    const panel = await screen.findByRole("region", { name: "Service status" });
+    expect(within(panel).getByText("postgres")).toBeTruthy();
+    expect(within(panel).getByText("unreachable")).toBeTruthy();
+    expect(within(panel).getByText(/5\.0 GB/)).toBeTruthy();
+    expect(within(panel).getByText(/build 1\.40 s/)).toBeTruthy();
+    expect(within(panel).getByText("42%")).toBeTruthy();
+  });
+});

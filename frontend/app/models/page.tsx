@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { type SystemStatus, fetchStatus, seconds } from "@/lib/status";
 import {
   type Catalog,
   type CatalogModel,
@@ -14,17 +15,23 @@ import {
 
 const POLL_MS = 1000;
 
+function Badge({ ok }: { ok: boolean }) {
+  return <span className={ok ? "badge ok" : "badge warn"}>{ok ? "reachable" : "unreachable"}</span>;
+}
+
 export default function ModelsPage() {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [custom, setCustom] = useState("");
   const [pending, setPending] = useState<string | null>(null);
+  const [status, setStatus] = useState<SystemStatus | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const refresh = useCallback(async () => {
     try {
       setCatalog(await fetchCatalog());
+      setStatus(await fetchStatus().catch(() => null));
       setError(null);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "could not load the catalog");
@@ -119,6 +126,64 @@ export default function ModelsPage() {
       {catalog?.last_error ? <div className="error" role="alert">Last switch failed: {catalog.last_error}</div> : null}
       {error ? <div className="error" role="alert">{error}</div> : null}
       {notice ? <div className="status" role="status">{notice}</div> : null}
+
+      {status ? (
+        <section className="status-panel" aria-label="Service status">
+          <h2>Service status</h2>
+          <dl className="status-grid">
+            <dt>State database</dt>
+            <dd>
+              {status.state_db.backend} <Badge ok={status.state_db.reachable} />
+            </dd>
+            <dt>Cache</dt>
+            <dd>
+              {status.cache.enabled ? <>redis <Badge ok={status.cache.reachable} /></> : "off (optional)"}
+            </dd>
+            <dt>Free disk for models</dt>
+            <dd>{status.disk ? formatBytes(status.disk.free_bytes) : "unknown"}</dd>
+            <dt>Last switch</dt>
+            <dd>
+              {status.last_switch ? (
+                <>
+                  <code>{status.last_switch.model_id}</code> — release {seconds(status.last_switch.release)}, build{" "}
+                  {seconds(status.last_switch.build)}, install {seconds(status.last_switch.install)}
+                </>
+              ) : (
+                "none yet"
+              )}
+            </dd>
+          </dl>
+          {status.recent_jobs.length > 0 ? (
+            <table className="models jobs">
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Job</th>
+                  <th>Model</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {status.recent_jobs.map((job) => (
+                  <tr key={job.id}>
+                    <td>{new Date(job.created * 1000).toLocaleTimeString()}</td>
+                    <td>{job.kind}</td>
+                    <td>
+                      <code>{job.model_id}</code>
+                    </td>
+                    <td>
+                      {job.status === "running" && job.progress !== null
+                        ? `${Math.floor(job.progress * 100)}%`
+                        : job.status}
+                      {job.error ? <span className="error"> {job.error}</span> : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+        </section>
+      ) : null}
 
       <div className="table-wrap">
         <table className="models">

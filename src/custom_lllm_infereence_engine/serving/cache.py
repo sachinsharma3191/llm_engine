@@ -26,6 +26,9 @@ class NullCache:
     def delete(self, key: str) -> None:
         return None
 
+    def ping(self) -> bool:
+        return False
+
     def close(self) -> None:
         return None
 
@@ -49,6 +52,12 @@ class RedisCache:
             self._client.set(f"engine:{key}", json.dumps(value), px=int(ttl_seconds * 1000))
         except Exception as exc:  # noqa: BLE001
             log.warning("cache write failed for %s: %s", key, exc)
+
+    def ping(self) -> bool:
+        try:
+            return bool(self._client.ping())
+        except Exception:  # noqa: BLE001
+            return False
 
     def delete(self, key: str) -> None:
         try:
