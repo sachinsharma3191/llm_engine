@@ -61,6 +61,12 @@ dev = [
     "pytest-cov>=7.1.0",
 ]
 
+[tool.pytest.ini_options]
+# The repository root is on the path, so ``from tests.e2e.conftest import ...`` works under
+# ``uv run pytest`` as well as ``python -m pytest``.
+pythonpath = ["."]
+testpaths = ["src", "tests"]
+
 [tool.coverage.report]
 exclude_also = [
     "if __name__ == .__main__.:",
