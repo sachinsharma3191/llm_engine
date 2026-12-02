@@ -78,3 +78,12 @@ def test_open_store_chooses_the_backend_by_location(tmp_path):
         pg = open_store(PG_URL)
         assert isinstance(pg, PostgresJobStore)
         pg.close()
+
+
+def test_same_device_ignores_a_missing_index():
+    from custom_lllm_infereence_engine.engine.device_util import same_device
+
+    assert same_device("mps", "mps:0")
+    assert same_device("cuda:0", "cuda")
+    assert not same_device("cuda:1", "cuda:0")
+    assert not same_device("cpu", "mps")

@@ -10,6 +10,7 @@ deliberately left for a later, measured change.
 import torch
 from transformers import DynamicCache
 
+from custom_lllm_infereence_engine.engine.device_util import same_device
 from custom_lllm_infereence_engine.engine.executor.forward import forward_cached
 
 from .memory_manager import KVCacheManager
@@ -25,7 +26,7 @@ class PagedModelRunner:
                 f"Model dtype {parameter.dtype} does not match KV compute dtype "
                 f"{manager.spec.compute_dtype}"
             )
-        if parameter.device != manager.device:
+        if not same_device(parameter.device, manager.device):
             raise ValueError(
                 f"Model on {parameter.device} but KV cache on {manager.device}"
             )

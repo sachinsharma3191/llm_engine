@@ -21,6 +21,7 @@ from time import perf_counter
 
 import torch
 
+from custom_lllm_infereence_engine.engine.device_util import same_device
 from custom_lllm_infereence_engine.engine.memory import KVCacheManager, OutOfBlocks
 from custom_lllm_infereence_engine.engine.runtime.engine import (
     FinishReason,
@@ -99,7 +100,7 @@ class ContinuousBatchingScheduler:
     ) -> None:
         if not isinstance(tokenizer, TokenizerManager):
             raise TypeError("tokenizer must be a TokenizerManager")
-        if kv.device != next(model.parameters()).device:
+        if not same_device(kv.device, next(model.parameters()).device):
             raise ValueError("KV cache and model must share a device")
         model.eval()
         self._model = model
