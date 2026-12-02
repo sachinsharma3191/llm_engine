@@ -135,7 +135,7 @@ def weak_draft_of(
     with torch.no_grad():
         for parameter in draft.parameters():
             noise = torch.randn(parameter.shape, generator=generator)
-            parameter.add_(noise.to(parameter.dtype) * scale)
+            parameter.add_(noise.to(device=parameter.device, dtype=parameter.dtype) * scale)
     return draft
 
 

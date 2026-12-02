@@ -1,0 +1,290 @@
+{
+  "gates": [
+    {
+      "detail": "5/5 checks pass",
+      "name": "parity",
+      "status": "pass"
+    },
+    {
+      "detail": "no baseline supplied",
+      "name": "performance",
+      "status": "inconclusive"
+    }
+  ],
+  "hardware": {
+    "device": "mps",
+    "device_name": "arm",
+    "platform": "macOS-26.0.1-arm64-arm-64bit-Mach-O",
+    "python": "3.13.16",
+    "torch": "2.15.0"
+  },
+  "parity": [
+    {
+      "detail": "3/3 prompts identical",
+      "name": "paged_vs_dense_greedy_ids",
+      "status": "pass"
+    },
+    {
+      "detail": "3/3 prompts identical",
+      "name": "batched_vs_dense_greedy_ids",
+      "status": "pass"
+    },
+    {
+      "detail": "3/3 prompts identical",
+      "name": "disaggregated_vs_dense_greedy_ids",
+      "status": "pass"
+    },
+    {
+      "detail": "max |\u0394logit| 2.15e-05 vs 1e-04",
+      "max_abs_diff": 2.1457672119140625e-05,
+      "name": "cached_vs_reference_logits",
+      "status": "pass",
+      "tolerance": 0.0001
+    },
+    {
+      "detail": "3/3 prompts identical",
+      "name": "speculative_vs_dense_greedy_ids",
+      "status": "pass"
+    }
+  ],
+  "run": {
+    "description": "Matched-hardware performance against a baseline. Needs a real checkpoint.",
+    "git_revision": "7ee3d711427eba1691f594774ddd069d80f6a942",
+    "model": "Qwen/Qwen2.5-0.5B",
+    "model_key": "Qwen/Qwen2.5-0.5B@ModelConfig",
+    "profile": "release",
+    "repeats": 3
+  },
+  "schema_version": "1.0",
+  "verdict": "inconclusive",
+  "workloads": [
+    {
+      "definition": {
+        "arrival": {
+          "concurrency": 4,
+          "mode": "closed",
+          "pattern": "constant",
+          "rate_rps": 0.0,
+          "seed": 0
+        },
+        "max_tokens": 32,
+        "name": "closed-release",
+        "prompts": [
+          "hello there",
+          "a longer prompt that spans more tokens for the prefill chunks",
+          "short",
+          "medium sized request text",
+          "the quick brown fox",
+          "benchmark prompt number six",
+          "hello there",
+          "a longer prompt that spans more tokens for the prefill chunks",
+          "short",
+          "medium sized request text",
+          "the quick brown fox",
+          "benchmark prompt number six",
+          "hello there",
+          "a longer prompt that spans more tokens for the prefill chunks",
+          "short",
+          "medium sized request text",
+          "the quick brown fox",
+          "benchmark prompt number six",
+          "hello there",
+          "a longer prompt that spans more tokens for the prefill chunks",
+          "short",
+          "medium sized request text",
+          "the quick brown fox",
+          "benchmark prompt number six",
+          "hello there",
+          "a longer prompt that spans more tokens for the prefill chunks",
+          "short",
+          "medium sized request text",
+          "the quick brown fox",
+          "benchmark prompt number six",
+          "hello there",
+          "a longer prompt that spans more tokens for the prefill chunks",
+          "short",
+          "medium sized request text",
+          "the quick brown fox",
+          "benchmark prompt number six",
+          "hello there",
+          "a longer prompt that spans more tokens for the prefill chunks",
+          "short",
+          "medium sized request text",
+          "the quick brown fox",
+          "benchmark prompt number six",
+          "hello there",
+          "a longer prompt that spans more tokens for the prefill chunks",
+          "short",
+          "medium sized request text",
+          "the quick brown fox",
+          "benchmark prompt number six"
+        ],
+        "seed": 0,
+        "slo": {
+          "e2e_ms": null,
+          "tpot_ms": 200,
+          "ttft_ms": 2000
+        },
+        "steady_seconds": 0.0,
+        "temperature": 0.0,
+        "warmup_seconds": 0.0
+      },
+      "fingerprint": "3c62e92bfd65a7b49c6a361d5dcd96337d8138f9563364ece825f89e00fd00f1",
+      "metrics": {
+        "goodput": {
+          "goodput_rps": 3.6450655975614996,
+          "slo": {
+            "e2e_ms": null,
+            "tpot_ms": 200,
+            "ttft_ms": 2000
+          },
+          "slo_attainment": 1.0
+        },
+        "latency_ms": {
+          "decode": {
+            "count": 48,
+            "estimator": "nearest-rank",
+            "max": 1239.1459589998703,
+            "mean": 994.4091857293339,
+            "min": 436.718208999082,
+            "p50": 1085.7336250010121,
+            "p90": 1131.6980409974349,
+            "p95": 1237.8636249995907,
+            "p99": 1239.1459589998703,
+            "small_sample": false,
+            "unit": "ms"
+          },
+          "e2e": {
+            "count": 48,
+            "estimator": "nearest-rank",
+            "max": 1519.5334580021154,
+            "mean": 1064.7103636878608,
+            "min": 485.67183400155045,
+            "p50": 1132.5448749994393,
+            "p90": 1183.3463750008377,
+            "p95": 1519.5286250018398,
+            "p99": 1519.5334580021154,
+            "small_sample": false,
+            "unit": "ms"
+          },
+          "itl": {
+            "count": 1344,
+            "estimator": "nearest-rank",
+            "max": 152.64854099950753,
+            "mean": 35.507164468746005,
+            "min": 25.3835830008029,
+            "p50": 34.032083000056446,
+            "p90": 38.28508299920941,
+            "p95": 40.36149999956251,
+            "p99": 50.59554100080277,
+            "small_sample": false,
+            "unit": "ms"
+          },
+          "prefill": {
+            "count": 48,
+            "estimator": "nearest-rank",
+            "max": 281.67758299969137,
+            "mean": 70.07418320836223,
+            "min": 33.24208300182363,
+            "p50": 49.93254199871444,
+            "p90": 152.4254590003693,
+            "p95": 280.41733400095836,
+            "p99": 281.67758299969137,
+            "small_sample": false,
+            "unit": "ms"
+          },
+          "queue_wait": {
+            "count": 48,
+            "estimator": "nearest-rank",
+            "max": 0.5037920018367004,
+            "mean": 0.10926733345210475,
+            "min": 0.0501670001540333,
+            "p50": 0.07175000064307824,
+            "p90": 0.19941699792980216,
+            "p95": 0.25462499979767017,
+            "p99": 0.5037920018367004,
+            "small_sample": false,
+            "unit": "ms"
+          },
+          "tpot": {
+            "count": 48,
+            "estimator": "nearest-rank",
+            "max": 39.91008603230922,
+            "mean": 35.45569973231275,
+            "min": 29.60104838712141,
+            "p50": 35.262087354743514,
+            "p90": 36.49705106457282,
+            "p95": 39.91004706450997,
+            "p99": 39.91008603230922,
+            "small_sample": false,
+            "unit": "ms"
+          },
+          "ttft": {
+            "count": 48,
+            "estimator": "nearest-rank",
+            "max": 282.31666600186145,
+            "mean": 70.50846000038291,
+            "min": 33.38675000122748,
+            "p50": 50.165083001047606,
+            "p90": 152.64308399855508,
+            "p95": 282.3160000007192,
+            "p99": 282.31666600186145,
+            "small_sample": false,
+            "unit": "ms"
+          }
+        },
+        "outcomes": {
+          "aborted": 0,
+          "cancelled": 0,
+          "completed": 48,
+          "failed": 0,
+          "overloaded": 0,
+          "timeout": 0
+        },
+        "system": {
+          "kv": {
+            "active": 0,
+            "allocated_bytes": 4521984,
+            "block_size": 4,
+            "cached": 46,
+            "evictions": 0,
+            "fragmentation": 0.0,
+            "free": 466,
+            "logical_bytes": 0,
+            "offloads": 0,
+            "prefix_block_hits": 14,
+            "prefix_block_misses": 2,
+            "restores": 0,
+            "reused_tokens": 56,
+            "sequences": 0,
+            "total": 512
+          },
+          "peak_rss_bytes": 1490960384,
+          "scheduler": {
+            "admitted": 48,
+            "batch_size_max": 4,
+            "batch_size_mean": 3.845303867403315,
+            "failed": 0,
+            "preemptions": 0,
+            "rejected": 0,
+            "steps": 362,
+            "tokens_generated": 1392
+          }
+        },
+        "throughput": {
+          "completed_rps": 3.6450655975614996,
+          "generated_tokens_per_s": 105.7069023292835,
+          "offered_rps": 3.6450655975614996,
+          "prompt_tokens_per_s": 16.402795189026747
+        },
+        "window": {
+          "excluded_warmup": 0,
+          "offered": 48,
+          "start_offset_s": 0.0,
+          "steady_s": 13.168487292001373
+        }
+      },
+      "name": "closed-release"
+    }
+  ]
+}
