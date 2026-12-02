@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it } from "vitest";
-import { ApiClientError, generate, listModels, streamEvents } from "@/lib/client";
+import { ApiClientError, generate, listModels, requestBody, streamEvents } from "@/lib/client";
 import { type Fixture, startFixture } from "./fixture-server";
 
 let fixture: Fixture | undefined;
@@ -89,6 +89,18 @@ describe("generate against a controlled engine fixture", () => {
 
   it("lists models from the proxy's upstream", async () => {
     fixture = await startFixture();
-    expect(await listModels(`${fixture.url}/v1/models`)).toEqual(["fixture/model"]);
+    expect(await listModels(`${fixture.url}/v1/models`)).toEqual([{ id: "fixture/model", chatTemplate: false }]);
+  });
+
+  it("builds a chat body with messages and no prompt", () => {
+    const body = requestBody({ prompt: "hi", max_tokens: 4, temperature: 0, top_p: 1, top_k: 0 }, true);
+    expect(body).toMatchObject({ messages: [{ role: "user", content: "hi" }], stream: true });
+    expect(body).not.toHaveProperty("prompt");
+  });
+
+  it("builds a completion body with a prompt", () => {
+    const body = requestBody({ prompt: "hi", max_tokens: 4, temperature: 0, top_p: 1, top_k: 0 }, false);
+    expect(body).toMatchObject({ prompt: "hi", stream: true });
+    expect(body).not.toHaveProperty("messages");
   });
 });

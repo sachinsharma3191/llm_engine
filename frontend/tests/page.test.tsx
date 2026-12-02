@@ -53,6 +53,24 @@ describe("Page", () => {
     expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe("m1");
   });
 
+  it("uses the chat endpoint for models that ship a chat template", async () => {
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "chatty", chat_template: true }] });
+      if (url.endsWith("/api/chat")) return sseFrames([chunk("ok", "stop"), "data: [DONE]\n\n"]);
+      throw new Error(`unexpected ${url} ${String(init?.method)}`);
+    });
+    render(<Page />);
+    await waitFor(() => expect(screen.getByRole("option", { name: /chatty/ })).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() => expect(screen.getByLabelText("Output").textContent).toBe("ok"));
+    const calls = vi.mocked(fetch).mock.calls.map((call) => String(call[0]));
+    expect(calls).toContain("/api/chat");
+    const body = JSON.parse(String(vi.mocked(fetch).mock.calls.find((c) => String(c[0]) === "/api/chat")?.[1]?.body));
+    expect(body.messages).toEqual([{ role: "user", content: "hello" }]);
+  });
+
   it("disables Generate for an empty prompt", async () => {
     mockFetch({ completions: () => sseFrames([]) });
     await renderPage();

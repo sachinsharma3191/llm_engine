@@ -155,6 +155,9 @@ def create_app(
                     "id": current.bundle.model_id,
                     "object": "model",
                     "owned_by": "local",
+                    "chat_template": bool(
+                        getattr(current.bundle.tokenizer.tokenizer, "chat_template", None)
+                    ),
                     "device": current.bundle.device,
                     "dtype": current.bundle.dtype,
                 }

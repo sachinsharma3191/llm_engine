@@ -17,7 +17,11 @@ export type StreamEvent =
 export class StreamProtocolError extends Error {}
 
 interface CompletionChunk {
-  choices?: Array<{ text?: string; finish_reason?: string | null }>;
+  choices?: Array<{
+    text?: string;
+    delta?: { content?: string };
+    finish_reason?: string | null;
+  }>;
 }
 
 export function mapSseEvent(event: SseEvent): StreamEvent[] {
@@ -43,7 +47,9 @@ export function mapSseEvent(event: SseEvent): StreamEvent[] {
   if (!choice) throw new StreamProtocolError("stream frame has no choice");
 
   const out: StreamEvent[] = [];
-  if (choice.text) out.push({ type: "token", text: choice.text });
+  // Completions stream `text`; chat streams `delta.content`.
+  const text = choice.text ?? choice.delta?.content ?? "";
+  if (text) out.push({ type: "token", text });
   if (choice.finish_reason) out.push({ type: "finish", reason: choice.finish_reason });
   return out;
 }

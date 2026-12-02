@@ -30,7 +30,13 @@ export class ApiClientError extends Error {
 }
 
 export const COMPLETIONS_PATH = "/api/completions";
+export const CHAT_PATH = "/api/chat";
 export const MODELS_PATH = "/api/models";
+
+export interface ModelInfo {
+  id: string;
+  chatTemplate: boolean;
+}
 
 async function readError(response: Response): Promise<ApiClientError> {
   let kind = "http_error";
@@ -71,14 +77,22 @@ export async function* streamEvents(body: ReadableStream<Uint8Array>): AsyncGene
   }
 }
 
+/** Build the request body for the endpoint: chat takes messages, completions takes a prompt. */
+export function requestBody(params: GenerationParams, chat: boolean): Record<string, unknown> {
+  const { prompt, ...rest } = params;
+  const common = { ...rest, stream: true };
+  return chat ? { ...common, messages: [{ role: "user", content: prompt }] } : { ...common, prompt };
+}
+
 export async function generate(
   params: GenerationParams,
-  options: { signal?: AbortSignal; onEvent: (event: StreamEvent) => void; url?: string },
+  options: { signal?: AbortSignal; onEvent: (event: StreamEvent) => void; url?: string; chat?: boolean },
 ): Promise<void> {
-  const response = await fetch(options.url ?? COMPLETIONS_PATH, {
+  const url = options.url ?? (options.chat ? CHAT_PATH : COMPLETIONS_PATH);
+  const response = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify({ ...params, stream: true }),
+    body: JSON.stringify(requestBody(params, options.chat === true)),
     signal: options.signal,
   });
   if (!response.ok) throw await readError(response);
@@ -89,9 +103,9 @@ export async function generate(
   }
 }
 
-export async function listModels(url: string = MODELS_PATH): Promise<string[]> {
+export async function listModels(url: string = MODELS_PATH): Promise<ModelInfo[]> {
   const response = await fetch(url);
   if (!response.ok) throw await readError(response);
-  const body = (await response.json()) as { data?: Array<{ id: string }> };
-  return (body.data ?? []).map((model) => model.id);
+  const body = (await response.json()) as { data?: Array<{ id: string; chat_template?: boolean }> };
+  return (body.data ?? []).map((model) => ({ id: model.id, chatTemplate: model.chat_template === true }));
 }

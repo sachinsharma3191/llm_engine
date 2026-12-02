@@ -38,4 +38,13 @@ describe("mapSseEvent", () => {
     const [event] = mapSseEvent({ event: "message", data: JSON.stringify({ choices: [{ text: "世界🙂" }] }) });
     expect(event).toEqual({ type: "token", text: "世界🙂" });
   });
+
+  it("reads chat deltas as token text", () => {
+    expect(mapSseEvent({ event: "message", data: '{"choices":[{"delta":{"content":"Hi"},"finish_reason":null}]}' })).toEqual([
+      { type: "token", text: "Hi" },
+    ]);
+    expect(mapSseEvent({ event: "message", data: '{"choices":[{"delta":{},"finish_reason":"stop"}]}' })).toEqual([
+      { type: "finish", reason: "stop" },
+    ]);
+  });
 });

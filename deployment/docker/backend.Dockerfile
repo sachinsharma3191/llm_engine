@@ -6,7 +6,10 @@ FROM python:3.13-slim AS build
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0
 COPY --from=ghcr.io/astral-sh/uv:0.12.22 /uv /usr/local/bin/uv
 WORKDIR /app
+# Dependencies first: this layer only changes when the lock changes, so source
+# edits do not re-download PyTorch.
 COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --locked --no-dev --extra serving --no-install-project
 COPY src ./src
 RUN uv sync --locked --no-dev --extra serving --no-editable
 

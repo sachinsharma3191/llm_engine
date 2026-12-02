@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ApiClientError, type GenerationParams, generate, listModels } from "@/lib/client";
+import { ApiClientError, type GenerationParams, generate, listModels, type ModelInfo } from "@/lib/client";
 import { generationReducer, initialState, isBusy, type Status } from "@/lib/generation-state";
 import { validateInputs } from "@/lib/validation";
 
@@ -18,7 +18,7 @@ export default function Page() {
   const [state, dispatch] = useReducer(generationReducer, initialState);
   const [prompt, setPrompt] = useState("");
   const [model, setModel] = useState("");
-  const [models, setModels] = useState<string[]>([]);
+  const [models, setModels] = useState<ModelInfo[]>([]);
   const [modelError, setModelError] = useState<string | null>(null);
   const [maxTokens, setMaxTokens] = useState(64);
   const [temperature, setTemperature] = useState(0);
@@ -34,7 +34,7 @@ export default function Page() {
       .then((ids) => {
         if (!active) return;
         setModels(ids);
-        setModel(ids[0] ?? "");
+        setModel(ids[0]?.id ?? "");
       })
       .catch((error: unknown) => {
         if (active) setModelError(error instanceof Error ? error.message : "could not load models");
@@ -62,6 +62,7 @@ export default function Page() {
     return () => window.removeEventListener("keydown", onKey);
   }, [busy, cancel]);
 
+  const chat = models.find((m) => m.id === model)?.chatTemplate === true;
   const problem = validateInputs({ prompt, maxTokens, temperature, topP, topK, seed });
 
   const submit = useCallback(async () => {
@@ -86,6 +87,7 @@ export default function Page() {
     try {
       await generate(params, {
         signal: abort.signal,
+        chat,
         onEvent: (event) => {
           if (event.type === "token") {
             dispatch({ type: "token", text: event.text });
@@ -102,7 +104,7 @@ export default function Page() {
     } finally {
       if (controller.current === abort) controller.current = null;
     }
-  }, [busy, prompt, maxTokens, temperature, topP, topK, model, seed]);
+  }, [busy, prompt, maxTokens, temperature, topP, topK, model, seed, chat]);
 
   const onPromptKey = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -132,9 +134,10 @@ export default function Page() {
           <label htmlFor="model">Model</label>
           <select id="model" value={model} onChange={(event) => setModel(event.target.value)} disabled={busy || models.length === 0}>
             {models.length === 0 ? <option value="">{modelError ? "unavailable" : "loading…"}</option> : null}
-            {models.map((id) => (
-              <option key={id} value={id}>
-                {id}
+            {models.map((info) => (
+              <option key={info.id} value={info.id}>
+                {info.id}
+                {info.chatTemplate ? " (chat)" : ""}
               </option>
             ))}
           </select>

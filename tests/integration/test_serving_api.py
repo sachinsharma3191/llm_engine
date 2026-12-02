@@ -199,6 +199,8 @@ class TestContract:
     def test_models_lists_the_served_model(self, client):
         body = client.get("/v1/models").json()
         assert body["object"] == "list" and body["data"][0]["id"] == "tiny/model"
+        assert body["data"][0]["chat_template"] is False
+        assert body["data"][0]["chat_template"] is False
 
     def test_non_streaming_completion_matches_the_engine(self, client, tokenizer):
         expected = engine_reference(tokenizer, PROMPT, 6)
