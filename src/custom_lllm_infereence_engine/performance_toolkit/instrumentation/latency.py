@@ -119,9 +119,7 @@ class LatencyStatistics:
         if self.payload_bytes is None or self.median_ms <= 0:
             return None
 
-        return self.payload_bytes / (
-            self.median_ms / MILLISECONDS_PER_SECOND
-        )
+        return self.payload_bytes / (self.median_ms / MILLISECONDS_PER_SECOND)
 
     @property
     def cold_start_overhead_ms(self) -> float:
@@ -259,9 +257,7 @@ class LatencyProfiler:
 
             self.synchronize(device)
 
-            samples.append(
-                (perf_counter() - start) * MILLISECONDS_PER_SECOND
-            )
+            samples.append((perf_counter() - start) * MILLISECONDS_PER_SECOND)
 
             del result
 
@@ -295,9 +291,7 @@ class LatencyProfiler:
             mean_ms=fmean(samples),
             median_ms=median(samples),
             # stdev needs two points; a single sample has no spread.
-            standard_deviation_ms=(
-                stdev(samples) if len(samples) > 1 else 0.0
-            ),
+            standard_deviation_ms=(stdev(samples) if len(samples) > 1 else 0.0),
             p50_ms=percentile(samples, 50),
             p90_ms=percentile(samples, 90),
             p95_ms=percentile(samples, 95),

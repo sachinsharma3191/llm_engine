@@ -104,9 +104,7 @@ class TestIterationAccounting:
         calls = []
         profiler = LatencyProfiler(warmup_iterations=4, iterations=6)
 
-        stats = profiler.profile(
-            lambda: calls.append(1), name="count", device=CPU
-        )
+        stats = profiler.profile(lambda: calls.append(1), name="count", device=CPU)
 
         # One cold start, then warmup, then the measured iterations.
         assert len(calls) == 1 + 4 + 6
@@ -198,9 +196,7 @@ class TestStatistics:
         assert stats.p50_ms == percentile(list(stats.samples_ms), 50)
 
     def test_throughput_is_items_over_the_median(self, stats):
-        assert stats.items_per_second == pytest.approx(
-            512 / (stats.median_ms / 1000)
-        )
+        assert stats.items_per_second == pytest.approx(512 / (stats.median_ms / 1000))
 
     def test_effective_bandwidth_is_payload_over_the_median(self, stats):
         assert stats.effective_bandwidth_bytes_per_second == pytest.approx(

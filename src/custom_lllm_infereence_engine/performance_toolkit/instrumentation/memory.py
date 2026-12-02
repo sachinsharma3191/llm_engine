@@ -234,9 +234,7 @@ class MemoryProfiler:
 
         backend = backend_for(device)
 
-        rss = (
-            PROCESS.memory_info().rss if PROCESS is not None else None
-        )
+        rss = PROCESS.memory_info().rss if PROCESS is not None else None
 
         if backend is MemoryBackend.CUDA:
             return MemorySnapshot(
@@ -406,10 +404,7 @@ class MemoryProfiler:
         )
 
         reserved = (
-            state["peak_reserved"]
-            if baseline.reserved_bytes is not None
-            else None
+            state["peak_reserved"] if baseline.reserved_bytes is not None else None
         )
 
         return result, state["peak"], reserved, state["samples"]
-

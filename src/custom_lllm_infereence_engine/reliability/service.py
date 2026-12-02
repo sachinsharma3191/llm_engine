@@ -174,6 +174,32 @@ class ReliableService:
             event for event in events if not isinstance(event, FinishEvent)
         ] + self.drain_events()
 
+    def has_work(self) -> bool:
+        return self._scheduler.has_work()
+
+    def system_stats(self) -> dict:
+        """Cache, memory and scheduling counters for benchmark and operator reports."""
+        scheduler = self._scheduler
+        stats = scheduler.stats
+        batches = stats.batch_sizes
+        return {
+            "kv": scheduler._kv.stats(),
+            "scheduler": {
+                "steps": stats.steps,
+                "admitted": stats.admitted,
+                "preemptions": stats.preemptions,
+                "rejected": stats.rejected,
+                "failed": stats.failed,
+                "batch_size_mean": (sum(batches) / len(batches)) if batches else None,
+                "batch_size_max": max(batches) if batches else None,
+                "tokens_generated": stats.tokens_generated,
+            },
+        }
+
+    def result(self, request_id: str):
+        """The terminal result for a request, or None while it is still in flight."""
+        return self._scheduler.results.get(request_id)
+
     def drain_events(self) -> list:
         """Terminal events produced outside ``step`` (cancel, deadline, drain, restart), in order."""
         events, self._outbox = self._outbox, []
