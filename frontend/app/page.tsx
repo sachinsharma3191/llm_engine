@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ApiClientError, type GenerationParams, generate, listModels } from "@/lib/client";
 import { generationReducer, initialState, isBusy, type Status } from "@/lib/generation-state";
+import { validateInputs } from "@/lib/validation";
 
 const STATUS_TEXT: Record<Status, string> = {
   idle: "Ready",
@@ -61,8 +62,15 @@ export default function Page() {
     return () => window.removeEventListener("keydown", onKey);
   }, [busy, cancel]);
 
+  const problem = validateInputs({ prompt, maxTokens, temperature, topP, topK, seed });
+
   const submit = useCallback(async () => {
-    if (busy || prompt.trim() === "") return;
+    if (busy) return;
+    const invalid = validateInputs({ prompt, maxTokens, temperature, topP, topK, seed });
+    if (invalid) {
+      dispatch({ type: "error", message: invalid });
+      return;
+    }
     const params: GenerationParams = {
       prompt,
       max_tokens: maxTokens,
@@ -155,13 +163,15 @@ export default function Page() {
       </div>
 
       <div className="actions">
-        <button type="button" onClick={() => void submit()} disabled={busy || prompt.trim() === ""}>
+        <button type="button" onClick={() => void submit()} disabled={busy || problem !== null}>
           Generate
         </button>
         <button type="button" className="secondary" onClick={cancel} disabled={!busy}>
           Cancel (Esc)
         </button>
       </div>
+
+      {problem && prompt.trim() !== "" ? <div className="error">{problem}</div> : null}
 
       <div className="status" role="status" aria-live="polite">
         {STATUS_TEXT[state.status]}
