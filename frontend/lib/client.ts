@@ -13,6 +13,8 @@ export interface GenerationParams {
   prompt: string;
   /** Full conversation for chat models. When given, it is sent instead of the prompt alone. */
   messages?: Array<{ role: "system" | "user" | "assistant"; content: string }>;
+  /** Text the reply already has. Chat only: the model continues it from where it stopped. */
+  continue_text?: string;
   model?: string;
   max_tokens: number;
   temperature: number;

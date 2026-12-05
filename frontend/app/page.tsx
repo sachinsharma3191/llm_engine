@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import { Markdown } from "@/components/Markdown";
 import { type CatalogModel, fetchCatalog, jobStatus, startJob } from "@/lib/catalog";
 import { generate } from "@/lib/client";
+import { CONTINUE_CHUNK, MAX_ROUNDS, estimateBudget } from "@/lib/budget";
 import { validateInputs } from "@/lib/validation";
 import {
   type ChatTurn,
@@ -30,8 +31,6 @@ const SUGGESTIONS = [
 ];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const CONTINUE_PROMPT = "Continue from exactly where you stopped.";
 
 function lastAssistantIdOf(thread: Thread): string | null {
   for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
@@ -61,8 +60,6 @@ export default function Page() {
   const [loadingModel, setLoadingModel] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // The engine replies up to 1024 tokens. Defaulting to that keeps answers from being cut off.
-  const [maxTokens, setMaxTokens] = useState(1024);
   const [temperature, setTemperature] = useState(0.7);
 
   /** Keeps the latest threads in a ref, so streams and handlers never read stale state. */
@@ -160,59 +157,80 @@ export default function Page() {
     [loadModels],
   );
 
-  /** Streams one answer into a new assistant message, from the given history. */
+  /**
+   * Writes an answer into one assistant message. The first round uses a budget picked
+   * from the question. A reply that reaches that budget is continued automatically,
+   * up to MAX_ROUNDS, and each round appends to the same message.
+   */
   const runAnswer = useCallback(
-    async (threadId: string, history: ChatTurn[]) => {
-      const placeholder = addMessage(threadsRef.current, threadId, "assistant", "", "streaming");
-      const messageId = placeholder.messageId;
-      commit(placeholder.threads);
+    async (threadId: string, history: ChatTurn[], existingId?: string) => {
+      let messageId = existingId;
+      if (messageId === undefined) {
+        const placeholder = addMessage(threadsRef.current, threadId, "assistant", "", "streaming");
+        messageId = placeholder.messageId;
+        commit(placeholder.threads);
+      } else {
+        commit(setStatus(threadsRef.current, threadId, messageId, "streaming"));
+      }
+      const target = messageId;
       const abort = new AbortController();
       controller.current = abort;
-      setRunningId(messageId);
+      setRunningId(target);
       setRunningThreadId(threadId);
-      let failure: string | null = null;
-      let finishReason: string | null = null;
       const lastUser = [...history].reverse().find((turn) => turn.role === "user")?.content ?? "";
+      const firstBudget = estimateBudget(lastUser);
+      let failure: string | null = null;
+      let reason: string | null = null;
       try {
-        await generate(
-          {
-            prompt: lastUser,
-            messages: history,
-            max_tokens: maxTokens,
-            temperature,
-            top_p: 1,
-            top_k: 0,
-            model,
-          },
-          {
-            signal: abort.signal,
-            chat: true,
-            onEvent: (event) => {
-              if (event.type === "token") {
-                commit(appendText(threadsRef.current, threadId, messageId, event.text));
-              } else if (event.type === "finish") {
-                finishReason = event.reason;
-              } else if (event.type === "error") {
-                failure = event.message;
-              }
+        for (let round = 1; round <= MAX_ROUNDS; round += 1) {
+          const current = threadsRef.current.find((t) => t.id === threadId)?.messages.find((m) => m.id === target);
+          const soFar = current?.content ?? "";
+          const continuing = soFar !== "";
+          reason = null;
+          failure = null;
+          await generate(
+            {
+              prompt: lastUser,
+              messages: history,
+              // A continuation carries the text so far, so the model picks up mid-sentence.
+              ...(continuing ? { continue_text: soFar } : {}),
+              max_tokens: continuing ? CONTINUE_CHUNK : firstBudget,
+              temperature,
+              top_p: 1,
+              top_k: 0,
+              model,
             },
-          },
-        );
+            {
+              signal: abort.signal,
+              chat: true,
+              onEvent: (event) => {
+                if (event.type === "token") {
+                  commit(appendText(threadsRef.current, threadId, target, event.text));
+                } else if (event.type === "finish") {
+                  reason = event.reason;
+                } else if (event.type === "error") {
+                  failure = event.message;
+                }
+              },
+            },
+          );
+          if (abort.signal.aborted || failure !== null || reason !== "length") break;
+        }
         if (abort.signal.aborted) {
-          commit(setStatus(threadsRef.current, threadId, messageId, "cancelled"));
+          commit(setStatus(threadsRef.current, threadId, target, "cancelled"));
         } else if (failure !== null) {
-          commit(setStatus(threadsRef.current, threadId, messageId, "error", failure));
-        } else if (finishReason === "length") {
-          commit(setStatus(threadsRef.current, threadId, messageId, "truncated"));
+          commit(setStatus(threadsRef.current, threadId, target, "error", failure));
+        } else if (reason === "length") {
+          commit(setStatus(threadsRef.current, threadId, target, "truncated"));
         } else {
-          commit(setStatus(threadsRef.current, threadId, messageId, "done"));
+          commit(setStatus(threadsRef.current, threadId, target, "done"));
         }
       } catch (error) {
         if (abort.signal.aborted) {
-          commit(setStatus(threadsRef.current, threadId, messageId, "cancelled"));
+          commit(setStatus(threadsRef.current, threadId, target, "cancelled"));
         } else {
           const message = error instanceof Error ? error.message : "unexpected failure";
-          commit(setStatus(threadsRef.current, threadId, messageId, "error", message));
+          commit(setStatus(threadsRef.current, threadId, target, "error", message));
         }
       } finally {
         if (controller.current === abort) controller.current = null;
@@ -220,14 +238,14 @@ export default function Page() {
         setRunningThreadId(null);
       }
     },
-    [commit, maxTokens, temperature, model],
+    [commit, temperature, model],
   );
 
   const send = useCallback(
     (text: string) => {
       const trimmed = text.trim();
       if (trimmed === "" || running || !selectedReady || thread === null) return;
-      const invalid = validateInputs({ prompt: trimmed, maxTokens, temperature, topP: 1, topK: 0, seed: "" });
+      const invalid = validateInputs({ prompt: trimmed, maxTokens: 1, temperature, topP: 1, topK: 0, seed: "" });
       if (invalid) {
         setNotice(invalid);
         return;
@@ -240,7 +258,7 @@ export default function Page() {
       const history = historyFor(activeThread(threadsRef.current, thread.id) as Thread);
       void runAnswer(thread.id, history);
     },
-    [running, selectedReady, thread, maxTokens, temperature, commit, runAnswer],
+    [running, selectedReady, thread, temperature, commit, runAnswer],
   );
 
   const regenerate = useCallback(
@@ -255,16 +273,19 @@ export default function Page() {
     [running, thread, selectedReady, commit, runAnswer],
   );
 
+  /** Continues a reply that stopped at the ceiling, in the same message, with no new turn. */
   const continueReply = useCallback(
     (message: Message) => {
       if (running || thread === null || !selectedReady) return;
-      if (lastAssistantIdOf(thread) !== message.id) return;
-      const added = addMessage(threadsRef.current, thread.id, "user", CONTINUE_PROMPT);
-      commit(added.threads);
-      const history = historyFor(activeThread(threadsRef.current, thread.id) as Thread);
-      void runAnswer(thread.id, history);
+      const current = threadsRef.current.find((t) => t.id === thread.id);
+      if (!current) return;
+      const index = current.messages.findIndex((m) => m.id === message.id);
+      if (index < 0) return;
+      const before = historyFor({ ...current, messages: current.messages.slice(0, index) });
+      if (before.length === 0) return;
+      void runAnswer(thread.id, before, message.id);
     },
-    [running, thread, selectedReady, commit, runAnswer],
+    [running, thread, selectedReady, runAnswer],
   );
 
   const stop = useCallback(() => {
@@ -443,10 +464,6 @@ export default function Page() {
               <summary>Settings</summary>
               <div className="settings-body">
                 <div>
-                  <label htmlFor="max-tokens">Max tokens</label>
-                  <input id="max-tokens" type="number" min={1} max={1024} value={maxTokens} onChange={(event) => setMaxTokens(Number(event.target.value))} />
-                </div>
-                <div>
                   <label htmlFor="temperature">Temperature</label>
                   <input id="temperature" type="number" min={0} max={2} step={0.1} value={temperature} onChange={(event) => setTemperature(Number(event.target.value))} />
                 </div>
@@ -519,7 +536,7 @@ export default function Page() {
                 {message.status === "cancelled" ? <div className="muted small">Stopped. Partial reply kept.</div> : null}
                 {message.status === "truncated" ? (
                   <div className="notice small" role="status">
-                    Cut off at the {maxTokens}-token limit, so this reply is incomplete.
+                    This reply reached its length limit, so it is incomplete.
                     {message.id === lastAssistantId && !running && selectedReady ? (
                       <button type="button" className="secondary small-button" onClick={() => continueReply(message)}>
                         Continue

@@ -221,7 +221,7 @@ describe("chat thread", () => {
     fireEvent.change(screen.getByLabelText("Model"), { target: { value: "other/chat" } });
     expect(screen.getByRole("button", { name: "Load" })).toBeTruthy();
   });
-  it("marks a reply cut off at the token limit and continues it on request", async () => {
+  it("continues a reply that reaches its length automatically, into the same message", async () => {
     let call = 0;
     const fetchMock = mockApi({
       chat: () => {
@@ -234,16 +234,37 @@ describe("chat thread", () => {
     });
     await renderReady();
     typeAndSend("show a constant");
-    await waitFor(() => expect(screen.getByText(/incomplete/)).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    await waitFor(() => expect(screen.getByText("42;")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("const x = 42;")).toBeTruthy());
+    expect(screen.queryByText(/reached its length/)).toBeNull();
     const bodies = fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/chat").map((c) => JSON.parse(String(c[1]?.body)));
-    expect(bodies[1].messages).toEqual([
-      { role: "user", content: "show a constant" },
-      { role: "assistant", content: "const x = " },
-      { role: "user", content: "Continue from exactly where you stopped." },
-    ]);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1].continue_text).toBe("const x = ");
+    expect(bodies[1].messages).toEqual([{ role: "user", content: "show a constant" }]);
   });
+
+  it("shows a reply still incomplete after the automatic rounds, and Continue extends it", async () => {
+    let call = 0;
+    const fetchMock = mockApi({
+      chat: () => {
+        call += 1;
+        const text = call <= 3 ? `part${call} ` : "end.";
+        const finish = call <= 3 ? '"length"' : '"stop"';
+        return sseFrames([delta(text), `data: {"choices":[{"delta":{},"finish_reason":${finish}}]}\n\n`, "data: [DONE]\n\n"]);
+      },
+    });
+    await renderReady();
+    typeAndSend("long answer");
+    await waitFor(() => expect(screen.getByText(/reached its length/)).toBeTruthy());
+    expect(call).toBe(3);
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(screen.getByText(/part1 part2 part3 end\./)).toBeTruthy());
+    const bodies = fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/chat").map((c) => JSON.parse(String(c[1]?.body)));
+    expect(bodies[3].messages).toEqual([{ role: "user", content: "long answer" }]);
+    expect(bodies[3].continue_text).toBe("part1 part2 part3 ");
+    // Continuing adds to the same reply: still one assistant message.
+    expect(document.querySelectorAll("article.msg-assistant")).toHaveLength(1);
+  });
+
   it("keeps the picker, settings and other chats usable while an answer streams", async () => {
     mockApi({
       chat: (_body, init) => {
@@ -260,7 +281,7 @@ describe("chat thread", () => {
     typeAndSend("long question");
     await waitFor(() => expect(screen.getByText("still going")).toBeTruthy());
     expect((screen.getByLabelText("Model") as HTMLSelectElement).disabled).toBe(false);
-    expect((screen.getByLabelText("Max tokens") as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByLabelText("Temperature") as HTMLInputElement).disabled).toBe(false);
     expect((screen.getByRole("button", { name: /Delete chat/ }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: /New chat/ }));
     await waitFor(() => expect(screen.getByText(/Answering in/)).toBeTruthy());

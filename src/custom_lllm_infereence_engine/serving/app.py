@@ -410,6 +410,13 @@ def create_app(
         except NotAcceptingError as exc:
             semaphore.release()
             raise ApiError(503, "draining", str(exc)) from exc
+        except ApiError:
+            semaphore.release()
+            raise
+        except ValueError as exc:
+            # Prompt plus requested reply does not fit the model's context. A client error, not a crash.
+            semaphore.release()
+            raise ApiError(400, "context_exceeded", str(exc)) from exc
         except BaseException:
             semaphore.release()
             raise
@@ -600,6 +607,8 @@ def create_app(
         text = tokenizer.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True
         )
+        if body.continue_text:
+            text += body.continue_text
         return await _respond(request, body, text, "chat.completion")
 
     return app

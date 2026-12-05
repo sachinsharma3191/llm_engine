@@ -617,6 +617,7 @@ class TestLoad:
             repo_id="Qwen/Qwen2.5-0.5B",
             filename="config.json",
             revision=None,
+            local_files_only=False,
         )
         assert config == make_config()
 
@@ -631,6 +632,7 @@ class TestLoad:
             repo_id="Qwen/Qwen2.5-0.5B",
             filename="config.json",
             revision="abc1234",
+            local_files_only=False,
         )
 
     def test_model_id_is_threaded_through_to_the_result(self, tmp_path):

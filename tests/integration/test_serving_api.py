@@ -494,3 +494,39 @@ class TestSilentEngine:
         payload = json.loads(lines[error_index + 1][len("data: ") :])
         assert payload["type"] == "timeout"
         assert "no progress" in payload["message"]
+
+
+class TestContinuationAndCeiling:
+
+    def test_continue_text_is_part_of_the_prompt_and_the_reply_carries_on(self, tokenizer):
+        templated = TokenizerManager(TokenizerConfig(tokenizer.config.model_id, local_files_only=True))
+        templated.tokenizer.chat_template = (
+            "{% for m in messages %}[{{ m['role'] }}]{{ m['content'] }}{% endfor %}"
+            "{% if add_generation_prompt %}[assistant]{% endif %}"
+        )
+        app = create_app(settings(system_prompt=""), builder=make_builder(templated))
+        with TestClient(app) as test_client:
+            wait_until_ready(test_client)
+            message = [{"role": "user", "content": "q"}]
+            plain = test_client.post("/v1/chat/completions", json={"messages": message, "max_tokens": 2}).json()
+            cont = test_client.post(
+                "/v1/chat/completions",
+                json={"messages": message, "max_tokens": 2, "continue_text": "partial reply"},
+            )
+            assert cont.status_code == 200
+            assert cont.json()["usage"]["prompt_tokens"] > plain["usage"]["prompt_tokens"]
+
+    def test_a_long_reply_budget_is_accepted(self, tokenizer):
+        from custom_lllm_infereence_engine.serving.settings import ServingSettings
+
+        assert ServingSettings().max_new_tokens_limit == 4096
+        app = create_app(settings(max_new_tokens_limit=4096), builder=make_builder(tokenizer))
+        with TestClient(app) as test_client:
+            wait_until_ready(test_client)
+            # The tiny test model has a 256-token context, so 2000 output tokens are refused
+            # for context, not for the ceiling. The ceiling itself is no longer the reason.
+            response = test_client.post("/v1/completions", json={"prompt": PROMPT, "max_tokens": 2000})
+            assert response.status_code == 400
+            assert response.json()["error"]["type"] == "context_exceeded"
+            ok = test_client.post("/v1/completions", json={"prompt": PROMPT, "max_tokens": 200})
+            assert ok.status_code == 200

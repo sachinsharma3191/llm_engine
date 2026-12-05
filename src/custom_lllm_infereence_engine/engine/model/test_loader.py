@@ -86,7 +86,7 @@ def patched_load(monkeypatch):
         state["model"] = model
         return model
 
-    def fake_config_load(model_id, revision=None):
+    def fake_config_load(model_id, revision=None, local_files_only=False):
         # The loader pins the configuration read to the same revision as the
         # weight read, so the stub records what it was given.
         state["config_revision"] = revision
@@ -251,7 +251,7 @@ class TestLoad:
             mod.AutoModelForCausalLM, "from_pretrained", explode
         )
         monkeypatch.setattr(
-            mod.ModelConfigLoader, "load", lambda model_id, revision=None: tiny_config()
+            mod.ModelConfigLoader, "load", lambda model_id, revision=None, local_files_only=False: tiny_config()
         )
 
         with pytest.raises(OSError, match="404 not found"):
@@ -261,7 +261,7 @@ class TestLoad:
         monkeypatch.setattr(
             mod.ModelConfigLoader,
             "load",
-            lambda model_id, revision=None: (_ for _ in ()).throw(
+            lambda model_id, revision=None, local_files_only=False: (_ for _ in ()).throw(
                 ValueError("Unsupported model type: falcon")
             ),
         )
@@ -277,7 +277,7 @@ class TestLoad:
             lambda model_id, **kwargs: tiny_model(dtype=torch.float64),
         )
         monkeypatch.setattr(
-            mod.ModelConfigLoader, "load", lambda model_id, revision=None: tiny_config()
+            mod.ModelConfigLoader, "load", lambda model_id, revision=None, local_files_only=False: tiny_config()
         )
 
         with pytest.raises(RuntimeError, match="has precision"):

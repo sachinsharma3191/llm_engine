@@ -19,14 +19,16 @@ class ServingSettings:
     device: str | None = None  # None: auto-detect
     dtype: str = "float32"
     block_size: int = 16
-    num_blocks: int = 512
+    # 2048 blocks of 16 tokens hold 32k tokens of KV state: a long history plus a long reply.
+    num_blocks: int = 2048
     max_active_sequences: int = 8
     max_waiting: int = 64
     max_tokens_per_step: int = 256
     prefill_chunk_size: int = 128
     max_concurrent_requests: int = 32
     max_prompt_chars: int = 32_768
-    max_new_tokens_limit: int = 1024
+    # The ceiling for one request. Replies stop at end-of-sequence well before it.
+    max_new_tokens_limit: int = 4096
     default_deadline_seconds: float | None = 120.0
     stream_idle_timeout_seconds: float = 60.0
     # Admin endpoints (drain, resume) are disabled unless a token is configured.

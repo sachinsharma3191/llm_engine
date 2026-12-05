@@ -31,6 +31,9 @@ class ChatCompletionRequest(BaseModel):
 
     model: str | None = None
     messages: list[ChatMessage] = Field(min_length=1, max_length=256)
+    # Text the reply already has. The model continues it, with no new turn and no closing
+    # token, so a reply cut off at the token ceiling can carry on from where it stopped.
+    continue_text: str | None = Field(default=None, max_length=262_144)
     max_tokens: int = Field(default=16, ge=1, le=4096)
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     top_p: float = Field(default=1.0, gt=0.0, le=1.0)
