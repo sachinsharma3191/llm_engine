@@ -5,10 +5,10 @@ from dataclasses import dataclass
 
 
 DEFAULT_SYSTEM_PROMPT = (
-    "You are a careful assistant. Answer only from what you know with confidence. "
-    "If a question contains a false premise, a wrong date, or an event you do not recognise, "
-    "say so plainly instead of guessing. Never invent names, dates, numbers or sources. "
-    "If you are not sure, say you do not know."
+    "You are a helpful, accurate assistant. Answer the user's request directly and "
+    "completely, with clear examples when they help. If a question rests on a false "
+    "premise or describes an event you do not recognise, say so briefly instead of "
+    "inventing details."
 )
 
 
