@@ -6,10 +6,10 @@
 # MODEL_UPSTREAM is set per deployment: model-service:8000 in Docker, or the host's
 # native model service through host.docker.internal (see compose.native-model.yaml).
 
-upstream model_service {
-    server ${MODEL_UPSTREAM};
-    keepalive 64;
-}
+# Docker's embedded DNS. The upstream is resolved per request rather than when nginx loads,
+# so the gateway starts even while the model service is still coming up, and answers 502
+# (below) until it is reachable.
+resolver 127.0.0.11 valid=10s ipv6=off;
 
 server {
     listen 8000;
@@ -32,7 +32,8 @@ server {
     proxy_read_timeout 300s;
 
     location / {
-        proxy_pass http://model_service;
+        set $model_upstream http://${MODEL_UPSTREAM};
+        proxy_pass $model_upstream;
         # When the browser disconnects, nginx closes the upstream connection too, and the
         # engine cancels that request and frees its memory.
     }
