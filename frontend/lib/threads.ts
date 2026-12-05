@@ -95,6 +95,27 @@ export function truncateAt(threads: Thread[], threadId: string, messageId: strin
   });
 }
 
+/** Drop every message after one, keeping that message itself. */
+export function truncateAfter(threads: Thread[], threadId: string, messageId: string): Thread[] {
+  return withThread(threads, threadId, (thread) => {
+    const index = thread.messages.findIndex((m) => m.id === messageId);
+    return index < 0 ? thread : { ...thread, messages: thread.messages.slice(0, index + 1) };
+  });
+}
+
+/** Replace one message's text and status in place. The message keeps its place in the thread. */
+export function setContent(threads: Thread[], threadId: string, messageId: string, content: string, status: MessageStatus): Thread[] {
+  return withThread(threads, threadId, (thread) => ({
+    ...thread,
+    messages: thread.messages.map((m) => (m.id === messageId ? { ...m, content, status, error: null } : m)),
+  }));
+}
+
+/** Empty one chat's history. The chat itself stays, with its title reset. */
+export function clearMessages(threads: Thread[], threadId: string): Thread[] {
+  return withThread(threads, threadId, (thread) => ({ ...thread, title: DEFAULT_TITLE, messages: [], updatedAt: Date.now() }));
+}
+
 export function setModel(threads: Thread[], threadId: string, model: string): Thread[] {
   return withThread(threads, threadId, (thread) => ({ ...thread, model }));
 }

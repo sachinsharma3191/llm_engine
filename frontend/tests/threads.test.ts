@@ -117,3 +117,26 @@ describe("threads", () => {
     expect(() => saveThreads(storage, [createThread("m")])).not.toThrow();
   });
 });
+
+describe("in-place replies", () => {
+  it("truncateAfter keeps the message and drops what follows", async () => {
+    const { truncateAfter, addMessage, createThread } = await import("@/lib/threads");
+    let threads = [createThread("m")];
+    const id = threads[0].id;
+    const q = addMessage(threads, id, "user", "q");
+    const a = addMessage(q.threads, id, "assistant", "a", "done");
+    const later = addMessage(a.threads, id, "user", "later");
+    const cut = truncateAfter(later.threads, id, a.messageId);
+    expect(cut[0].messages.map((m) => m.content)).toEqual(["q", "a"]);
+  });
+
+  it("setContent replaces text and status without moving the message", async () => {
+    const { setContent, addMessage, createThread } = await import("@/lib/threads");
+    const threads = [createThread("m")];
+    const id = threads[0].id;
+    const a = addMessage(threads, id, "assistant", "old", "done");
+    const next = setContent(a.threads, id, a.messageId, "new", "done");
+    expect(next[0].messages).toHaveLength(1);
+    expect(next[0].messages[0]).toMatchObject({ id: a.messageId, content: "new", status: "done" });
+  });
+});

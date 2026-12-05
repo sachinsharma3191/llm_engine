@@ -14,14 +14,16 @@ import {
   activeThread,
   addMessage,
   appendText,
+  clearMessages,
   createThread,
   historyFor,
   loadThreads,
   removeThread,
   saveThreads,
+  setContent,
   setStatus,
   sortThreads,
-  truncateAt,
+  truncateAfter,
 } from "@/lib/threads";
 
 const SUGGESTIONS = [
@@ -50,6 +52,8 @@ export default function Page() {
   const [runningThreadId, setRunningThreadId] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const [confirmingClear, setConfirmingClear] = useState(false);
 
   const [catalog, setCatalog] = useState<CatalogModel[]>([]);
   const [activeModelId, setActiveModelId] = useState<string | null>(null);
@@ -261,17 +265,31 @@ export default function Page() {
     [running, selectedReady, thread, temperature, commit, runAnswer],
   );
 
+  /** Writes a new answer into the same assistant message. The thread keeps its place; later messages are dropped. */
   const regenerate = useCallback(
     (message: Message) => {
       if (running || thread === null || !selectedReady) return;
-      const cut = truncateAt(threadsRef.current, thread.id, message.id);
-      commit(cut);
-      const history = historyFor(activeThread(cut, thread.id) as Thread);
-      if (history.length === 0) return;
-      void runAnswer(thread.id, history);
+      const current = threadsRef.current.find((t) => t.id === thread.id);
+      if (!current) return;
+      const index = current.messages.findIndex((m) => m.id === message.id);
+      if (index < 0) return;
+      const before = historyFor({ ...current, messages: current.messages.slice(0, index) });
+      if (before.length === 0) return;
+      setEditing(null);
+      commit(setContent(truncateAfter(threadsRef.current, thread.id, message.id), thread.id, message.id, "", "streaming"));
+      void runAnswer(thread.id, before, message.id);
     },
     [running, thread, selectedReady, commit, runAnswer],
   );
+
+  /** Saves a hand-edited reply. The text is kept as written, and later messages stay. */
+  const saveEdit = useCallback(() => {
+    if (editing === null || thread === null) return;
+    const text = editing.text.trim();
+    if (text === "") return;
+    commit(setContent(threadsRef.current, thread.id, editing.id, text, "done"));
+    setEditing(null);
+  }, [editing, thread, commit]);
 
   /** Continues a reply that stopped at the ceiling, in the same message, with no new turn. */
   const continueReply = useCallback(
@@ -324,6 +342,15 @@ export default function Page() {
     },
     [activeId, commit, model, running, thread],
   );
+
+  /** Empties the open chat. A reply still writing is stopped first, so nothing is added after the clear. */
+  const clearHistory = useCallback(() => {
+    if (thread === null) return;
+    if (running) stop();
+    commit(clearMessages(threadsRef.current, thread.id));
+    setEditing(null);
+    setConfirmingClear(false);
+  }, [thread, running, stop, commit]);
 
   const copyMessage = async (message: Message) => {
     try {
@@ -457,6 +484,26 @@ export default function Page() {
             ) : null}
           </div>
           <div className="top-right">
+            {confirmingClear ? (
+              <span className="clear-confirm">
+                <span className="small">Clear this chat’s messages?</span>
+                <button type="button" className="danger small-button" onClick={clearHistory}>
+                  Clear
+                </button>
+                <button type="button" className="secondary small-button" onClick={() => setConfirmingClear(false)}>
+                  Cancel
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="secondary small-button"
+                onClick={() => setConfirmingClear(true)}
+                disabled={thread === null || thread.messages.length === 0}
+              >
+                Clear history
+              </button>
+            )}
             <span role="status" aria-live="polite" className={`pill pill-${running ? "streaming" : selectedReady ? "done" : "idle"}`}>
               {statusText}
             </span>
@@ -528,6 +575,23 @@ export default function Page() {
                     <span />
                     <span />
                   </div>
+                ) : editing?.id === message.id ? (
+                  <div className="reply-editor">
+                    <textarea
+                      aria-label="Edit reply"
+                      value={editing.text}
+                      onChange={(event) => setEditing({ id: message.id, text: event.target.value })}
+                      rows={Math.min(16, Math.max(4, editing.text.split("\n").length))}
+                    />
+                    <div className="reply-editor-actions">
+                      <button type="button" onClick={saveEdit} disabled={editing.text.trim() === ""}>
+                        Save
+                      </button>
+                      <button type="button" className="secondary" onClick={() => setEditing(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
                 ) : (
                   <div className={message.status === "streaming" ? "assistant-text streaming" : "assistant-text"}>
                     <Markdown source={message.content} />
@@ -556,6 +620,11 @@ export default function Page() {
                   {message.role === "assistant" && message.content !== "" && message.status !== "streaming" ? (
                     <button type="button" className="ghost small-button" onClick={() => void copyMessage(message)}>
                       {copiedId === message.id ? "Copied" : "Copy"}
+                    </button>
+                  ) : null}
+                  {message.role === "assistant" && message.content !== "" && message.status !== "streaming" && !running && editing?.id !== message.id ? (
+                    <button type="button" className="ghost small-button" onClick={() => setEditing({ id: message.id, text: message.content })}>
+                      Edit
                     </button>
                   ) : null}
                   {message.role === "assistant" && message.id === lastAssistantId && !running && selectedReady ? (

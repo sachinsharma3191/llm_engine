@@ -882,3 +882,21 @@ table.jobs {
   background: var(--surface);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
 }
+
+.reply-editor textarea {
+  width: 100%;
+  font: inherit;
+  line-height: 1.5;
+}
+
+.reply-editor-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+.clear-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}

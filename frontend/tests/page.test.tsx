@@ -180,6 +180,90 @@ describe("chat thread", () => {
     expect(bodies[1].messages).toEqual([{ role: "user", content: "question" }]);
   });
 
+  it("regenerates into the same reply slot, keeping the thread and dropping later messages", async () => {
+    let call = 0;
+    mockApi({
+      chat: () => {
+        call += 1;
+        return sseFrames([delta(call === 1 ? "old reply" : "new reply"), "data: [DONE]\n\n"]);
+      },
+    });
+    await renderReady();
+    typeAndSend("question");
+    await waitFor(() => expect(screen.getByText("old reply")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(screen.getByText("new reply")).toBeTruthy());
+    // Still one question and one answer, in the same thread.
+    expect(document.querySelectorAll("article.msg-assistant")).toHaveLength(1);
+    expect(document.querySelectorAll("article.msg-user")).toHaveLength(1);
+  });
+
+  it("edits a reply by hand and keeps the edited text", async () => {
+    mockApi({ chat: () => sseFrames([delta("first draft"), "data: [DONE]\n\n"]) });
+    await renderReady();
+    typeAndSend("question");
+    await waitFor(() => expect(screen.getByText("first draft")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Edit reply"), { target: { value: "my corrected answer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByText("my corrected answer")).toBeTruthy();
+    expect(screen.queryByText("first draft")).toBeNull();
+    // The edit is stored in the thread, so it survives a reload.
+    await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).toContain("my corrected answer"), { timeout: 2000 });
+  });
+
+  it("cancels an edit without changing the reply", async () => {
+    mockApi({ chat: () => sseFrames([delta("keep me"), "data: [DONE]\n\n"]) });
+    await renderReady();
+    typeAndSend("question");
+    await waitFor(() => expect(screen.getByText("keep me")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Edit reply"), { target: { value: "discard" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("keep me")).toBeTruthy();
+    expect(screen.queryByText("discard")).toBeNull();
+  });
+
+  it("clears the chat only after confirming, and Cancel keeps the messages", async () => {
+    mockApi({ chat: () => sseFrames([delta("keep this"), "data: [DONE]\n\n"]) });
+    await renderReady();
+    typeAndSend("question");
+    await waitFor(() => expect(screen.getByText("keep this")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Clear history" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("keep this")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear history" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByText("keep this")).toBeNull();
+    expect(document.querySelectorAll("article.msg")).toHaveLength(0);
+  });
+
+  it("clearing while a reply runs stops it, so nothing is added afterwards", async () => {
+    let aborted = false;
+    mockApi({
+      chat: (_body, init) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(encoder.encode(delta("partial")));
+            init.signal?.addEventListener("abort", () => {
+              aborted = true;
+              c.error(new DOMException("aborted", "AbortError"));
+            });
+          },
+        });
+        return new Response(body, { status: 200 });
+      },
+    });
+    await renderReady();
+    typeAndSend("question");
+    await waitFor(() => expect(screen.getByText("partial")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Clear history" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(aborted).toBe(true));
+    await waitFor(() => expect(screen.getByText("Ready")).toBeTruthy());
+    expect(document.querySelectorAll("article.msg")).toHaveLength(0);
+  });
+
   it("starts a new chat and lists both in the sidebar", async () => {
     mockApi({ chat: () => sseFrames([delta("hi"), "data: [DONE]\n\n"]) });
     await renderReady();
