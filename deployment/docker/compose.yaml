@@ -102,20 +102,21 @@ services:
     stop_grace_period: 35s
     restart: unless-stopped
 
-  # Main backend: the public API the UI talks to. Holds no model.
+  # Main backend: the public API the UI talks to. nginx routes every request to the model
+  # service and streams answers without buffering. It holds no model and no state.
   backend:
-    <<: *backend-image
-    command:
-      - uvicorn
-      - custom_lllm_infereence_engine.gateway.main:app
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8000"
+    image: nginx:1.27-alpine
     environment:
-      ENGINE_MODEL_SERVICE_URL: http://model-service:8000
+      MODEL_UPSTREAM: model-service:8000
+    volumes:
+      - ./gateway/default.conf.template:/etc/nginx/templates/default.conf.template:ro
     ports:
       - "${BACKEND_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
     depends_on:
       model-service:
         condition: service_healthy

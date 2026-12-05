@@ -16,7 +16,7 @@ services:
   # The gateway forwards to the native model service on the host.
   backend:
     environment:
-      ENGINE_MODEL_SERVICE_URL: http://host.docker.internal:${NATIVE_MODEL_PORT:-8001}
+      MODEL_UPSTREAM: host.docker.internal:${NATIVE_MODEL_PORT:-8001}
     depends_on: !reset {}
     extra_hosts:
       - "host.docker.internal:host-gateway"

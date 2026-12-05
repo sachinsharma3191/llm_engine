@@ -120,6 +120,18 @@ class TestDeploymentWiring:
         assert "model-service" in compose["services"]
         assert compose["services"]["backend"]["depends_on"]["model-service"]["condition"] == "service_healthy"
 
+    def test_the_public_entry_point_is_nginx_and_streams_without_buffering(self):
+        compose = yaml.safe_load((DEPLOY / "docker" / "compose.yaml").read_text())
+        assert compose["services"]["backend"]["image"].startswith("nginx:")
+        template = (DEPLOY / "docker" / "gateway" / "default.conf.template").read_text()
+        # Tokens must reach the browser as they are produced: no response buffering.
+        assert "proxy_buffering off;" in template
+        assert "proxy_request_buffering off;" in template
+        assert "proxy_http_version 1.1;" in template
+        # A down model service answers at once with the console's error shape.
+        assert "error_page 502 503 504 = @unreachable;" in template
+        assert "model-service" in compose["services"]["backend"]["environment"]["MODEL_UPSTREAM"]
+
     def test_compose_file_is_valid_when_docker_is_available(self):
         try:
             result = subprocess.run(

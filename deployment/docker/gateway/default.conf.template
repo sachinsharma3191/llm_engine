@@ -1,0 +1,47 @@
+# Public entry point for the console and API clients. nginx forwards every request to the
+# model service and streams the answers without buffering, so each token reaches the
+# browser as soon as the engine emits it. Its only job is routing and fail-fast errors:
+# it holds no state and no model.
+#
+# MODEL_UPSTREAM is set per deployment: model-service:8000 in Docker, or the host's
+# native model service through host.docker.internal (see compose.native-model.yaml).
+
+upstream model_service {
+    server ${MODEL_UPSTREAM};
+    keepalive 64;
+}
+
+server {
+    listen 8000;
+    server_name _;
+
+    # Prompts plus continued replies can be large; the engine caps them itself.
+    client_max_body_size 16m;
+
+    # Streaming: never hold tokens back in a buffer.
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+    # Answers can run for minutes; the engine ends a silent stream after 60 seconds itself.
+    proxy_connect_timeout 5s;
+    proxy_send_timeout 120s;
+    proxy_read_timeout 300s;
+
+    location / {
+        proxy_pass http://model_service;
+        # When the browser disconnects, nginx closes the upstream connection too, and the
+        # engine cancels that request and frees its memory.
+    }
+
+    # The model service is down or restarting: answer at once with the same error shape
+    # the console already understands, instead of hanging.
+    error_page 502 503 504 = @unreachable;
+    location @unreachable {
+        default_type application/json;
+        return 502 '{"error":{"type":"unavailable","message":"the model service is unreachable"}}';
+    }
+}
