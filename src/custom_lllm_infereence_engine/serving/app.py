@@ -508,8 +508,24 @@ def create_app(
             prefix = f"event: {event}\n" if event else ""
             return f"{prefix}data: {data}\n\n"
 
+        idle = settings.stream_idle_timeout_seconds
         while True:
-            item = await stream.queue.get()
+            try:
+                item = await asyncio.wait_for(stream.queue.get(), timeout=idle)
+            except asyncio.TimeoutError:
+                # The engine went silent. Cancel the request and end the stream cleanly
+                # so the browser is told, instead of waiting on a connection forever.
+                stream.finished = True
+                current.cancel_nowait(req_id)
+                yield frame(
+                    {
+                        "type": "timeout",
+                        "message": f"no progress for {idle:g} seconds; the request was cancelled",
+                    },
+                    event="error",
+                )
+                yield frame("[DONE]")
+                return
             if item[0] == "token":
                 if item[2]:
                     chunk_choice = {

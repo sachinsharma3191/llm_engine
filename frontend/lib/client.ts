@@ -84,22 +84,66 @@ export function requestBody(params: GenerationParams, chat: boolean): Record<str
   return chat ? { ...common, messages: [{ role: "user", content: prompt }] } : { ...common, prompt };
 }
 
+/** Longest silence we accept from a stream before giving up. The engine itself stops after 60 s. */
+export const STALL_MS = 90_000;
+
 export async function generate(
   params: GenerationParams,
-  options: { signal?: AbortSignal; onEvent: (event: StreamEvent) => void; url?: string; chat?: boolean },
+  options: {
+    signal?: AbortSignal;
+    onEvent: (event: StreamEvent) => void;
+    url?: string;
+    chat?: boolean;
+    stallMs?: number;
+  },
 ): Promise<void> {
   const url = options.url ?? (options.chat ? CHAT_PATH : COMPLETIONS_PATH);
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify(requestBody(params, options.chat === true)),
-    signal: options.signal,
-  });
-  if (!response.ok) throw await readError(response);
-  if (!response.body) throw new ApiClientError(response.status, "empty_response", "the server sent no body");
-  for await (const event of streamEvents(response.body)) {
-    options.onEvent(event);
-    if (event.type === "error" || event.type === "done") return;
+  const stallMs = options.stallMs ?? STALL_MS;
+
+  // The watchdog aborts the request when no event arrives for stallMs. A user
+  // cancel reaches the same controller, so both paths close the connection and
+  // the engine frees the request's memory.
+  const local = new AbortController();
+  let stalled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalled = true;
+      local.abort();
+    }, stallMs);
+  };
+  const forward = () => local.abort();
+  options.signal?.addEventListener("abort", forward);
+  if (options.signal?.aborted) local.abort();
+
+  arm();
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify(requestBody(params, options.chat === true)),
+      signal: local.signal,
+    });
+    if (!response.ok) throw await readError(response);
+    if (!response.body) throw new ApiClientError(response.status, "empty_response", "the server sent no body");
+    for await (const event of streamEvents(response.body)) {
+      arm();
+      options.onEvent(event);
+      if (event.type === "error" || event.type === "done") return;
+    }
+  } catch (error) {
+    if (stalled) {
+      throw new ApiClientError(
+        504,
+        "timeout",
+        `no output for ${Math.round(stallMs / 1000)} seconds; the engine may be stuck. Try again or cancel.`,
+      );
+    }
+    throw error;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    options.signal?.removeEventListener("abort", forward);
   }
 }
 

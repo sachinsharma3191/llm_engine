@@ -468,3 +468,29 @@ class TestChatShape:
         chunks = [_json.loads(f) for f in frames[:-1]]
         assert chunks and all(c["object"] == "chat.completion.chunk" for c in chunks)
         assert all("delta" in c["choices"][0] for c in chunks)
+
+
+class TestSilentEngine:
+
+    def test_a_silent_engine_ends_the_stream_with_a_timeout_event(self, tokenizer):
+        # Each forward pass takes far longer than the idle timeout, so the stream must
+        # end with a timeout error and [DONE] instead of waiting on the engine forever.
+        app = create_app(
+            settings(stream_idle_timeout_seconds=0.3),
+            builder=make_builder(tokenizer, step_delay=3.0),
+        )
+        with TestClient(app) as test_client:
+            wait_until_ready(test_client)
+            started = time.monotonic()
+            with test_client.stream(
+                "POST",
+                "/v1/completions",
+                json={"prompt": PROMPT, "max_tokens": 4, "stream": True},
+            ) as response:
+                lines = [line for line in response.iter_lines() if line]
+            assert time.monotonic() - started < 10
+        assert lines[-1] == "data: [DONE]"
+        error_index = lines.index("event: error")
+        payload = json.loads(lines[error_index + 1][len("data: ") :])
+        assert payload["type"] == "timeout"
+        assert "no progress" in payload["message"]

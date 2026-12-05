@@ -1,0 +1,30 @@
+# Run the model service on the Mac, outside Docker, and keep everything else in containers.
+#
+# Why: Docker's Linux VM runs the CPU engine about 5x slower than the host, and containers
+# cannot use Apple's GPU (MPS). The UI, gateway, Postgres state and Redis stay in Docker.
+#
+# Usage (two steps):
+#   1. docker compose -f deployment/docker/compose.yaml -f deployment/docker/compose.native-model.yaml up -d --wait
+#   2. deployment/native/run-model-service.sh     # keep this running in its own terminal
+services:
+  # The containerised model service is not used in this mode.
+  model-init:
+    profiles: ["container-model"]
+  model-service:
+    profiles: ["container-model"]
+
+  # The gateway forwards to the native model service on the host.
+  backend:
+    environment:
+      ENGINE_MODEL_SERVICE_URL: http://host.docker.internal:${NATIVE_MODEL_PORT:-8001}
+    depends_on: !reset {}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # Published so the native model service can reach them on the host.
+  state-db:
+    ports:
+      - "${STATE_DB_PORT:-5433}:5432"
+  cache:
+    ports:
+      - "${CACHE_PORT:-6380}:6379"

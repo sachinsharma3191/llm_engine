@@ -8,42 +8,68 @@ import { validateInputs } from "@/lib/validation";
 
 const STATUS_TEXT: Record<Status, string> = {
   idle: "Ready",
-  loading: "Waiting for the first token…",
-  streaming: "Streaming…",
+  loading: "Waiting for the first token",
+  streaming: "Streaming",
   done: "Finished",
   error: "Failed",
   cancelled: "Cancelled — partial output kept",
 };
+
+interface RunStats {
+  tokens: number;
+  firstTokenMs: number | null;
+  totalMs: number;
+  tokensPerSecond: number | null;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function formatSeconds(ms: number): string {
+  return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
+}
 
 export default function Page() {
   const [state, dispatch] = useReducer(generationReducer, initialState);
   const [prompt, setPrompt] = useState("");
   const [model, setModel] = useState("");
   const [models, setModels] = useState<ModelInfo[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(true);
   const [modelError, setModelError] = useState<string | null>(null);
   const [maxTokens, setMaxTokens] = useState(64);
   const [temperature, setTemperature] = useState(0);
   const [topP, setTopP] = useState(1);
   const [topK, setTopK] = useState(0);
   const [seed, setSeed] = useState("");
+  const [stats, setStats] = useState<RunStats | null>(null);
+  const [copied, setCopied] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const busy = isBusy(state.status);
 
-  useEffect(() => {
-    let active = true;
-    listModels()
-      .then((ids) => {
-        if (!active) return;
+  // Retries a few times with backoff, so a model service still starting does not
+  // leave the page stuck on "unavailable".
+  const loadModels = useCallback(async () => {
+    setModelsLoading(true);
+    setModelError(null);
+    let lastError = "could not load models";
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const ids = await listModels();
         setModels(ids);
-        setModel(ids[0]?.id ?? "");
-      })
-      .catch((error: unknown) => {
-        if (active) setModelError(error instanceof Error ? error.message : "could not load models");
-      });
-    return () => {
-      active = false;
-    };
+        setModel((current) => (ids.some((info) => info.id === current) ? current : (ids[0]?.id ?? "")));
+        setModelsLoading(false);
+        return;
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : lastError;
+        if (attempt < 2) await sleep(500 * 2 ** attempt);
+      }
+    }
+    setModelError(lastError);
+    setModelsLoading(false);
   }, []);
+
+  useEffect(() => {
+    void loadModels();
+  }, [loadModels]);
 
   const cancel = useCallback(() => {
     if (controller.current) {
@@ -84,6 +110,9 @@ export default function Page() {
     };
     const abort = new AbortController();
     controller.current = abort;
+    const run = { started: performance.now(), firstAt: null as number | null, count: 0 };
+    setStats(null);
+    setCopied(false);
     dispatch({ type: "start" });
     try {
       await generate(params, {
@@ -91,6 +120,8 @@ export default function Page() {
         chat,
         onEvent: (event) => {
           if (event.type === "token") {
+            if (run.firstAt === null) run.firstAt = performance.now();
+            run.count += 1;
             dispatch({ type: "token", text: event.text });
           } else if (event.type === "finish") dispatch({ type: "finish", reason: event.reason });
           else if (event.type === "error") dispatch({ type: "error", message: event.message });
@@ -103,6 +134,19 @@ export default function Page() {
       else if (error instanceof ApiClientError) dispatch({ type: "error", message: error.message });
       else dispatch({ type: "error", message: error instanceof Error ? error.message : "unexpected failure" });
     } finally {
+      const end = performance.now();
+      if (run.count > 0) {
+        const firstAt = run.firstAt;
+        setStats({
+          tokens: run.count,
+          firstTokenMs: firstAt === null ? null : firstAt - run.started,
+          totalMs: end - run.started,
+          tokensPerSecond:
+            firstAt !== null && end > firstAt && run.count > 1
+              ? (run.count - 1) / ((end - firstAt) / 1000)
+              : null,
+        });
+      }
       if (controller.current === abort) controller.current = null;
     }
   }, [busy, prompt, maxTokens, temperature, topP, topK, model, seed, chat]);
@@ -114,87 +158,188 @@ export default function Page() {
     }
   };
 
+  const copyOutput = async () => {
+    try {
+      await navigator.clipboard.writeText(state.text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+
   const emptyFinish = state.status === "done" && state.text === "";
+  const generateDisabled = busy || problem !== null || modelsLoading || models.length === 0;
 
   return (
-    <main>
-      <h1>Inference console</h1>
-      <p>
-        <Link href="/models">Models: browse, download and switch →</Link>
-      </p>
+    <div className="console">
+      <header className="console-head">
+        <div>
+          <h1>Inference console</h1>
+          <p className="muted">Generate text from the local engine. Tokens stream as they are produced.</p>
+        </div>
+        <Link className="link-button" href="/models">
+          Models
+        </Link>
+      </header>
 
-      <label htmlFor="prompt">Prompt</label>
-      <textarea
-        id="prompt"
-        value={prompt}
-        onChange={(event) => setPrompt(event.target.value)}
-        onKeyDown={onPromptKey}
-        placeholder="Write a prompt. Press Ctrl+Enter (Cmd+Enter) to generate."
-        disabled={busy}
-      />
+      <div className="console-grid">
+        <div className="stack">
+          <section className="card">
+            <label htmlFor="prompt">Prompt</label>
+            <textarea
+              id="prompt"
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              onKeyDown={onPromptKey}
+              placeholder="Write a prompt. Press Ctrl+Enter (Cmd+Enter) to generate."
+              disabled={busy}
+            />
+            <div className="actions">
+              <button type="button" onClick={() => void submit()} disabled={generateDisabled}>
+                Generate
+              </button>
+              <button type="button" className="secondary" onClick={cancel} disabled={!busy}>
+                Cancel (Esc)
+              </button>
+            </div>
+            {problem && prompt.trim() !== "" ? <div className="error">{problem}</div> : null}
+          </section>
 
-      <div className="controls">
-        <div>
-          <label htmlFor="model">Model</label>
-          <select id="model" value={model} onChange={(event) => setModel(event.target.value)} disabled={busy || models.length === 0}>
-            {models.length === 0 ? <option value="">{modelError ? "unavailable" : "loading…"}</option> : null}
-            {models.map((info) => (
-              <option key={info.id} value={info.id}>
-                {info.id}
-                {info.chatTemplate ? " (chat)" : ""}
-              </option>
-            ))}
-          </select>
-          {modelError ? <div className="error" role="alert">{modelError}</div> : null}
+          <section className="card output-card">
+            <div className="toolbar">
+              <div role="status" aria-live="polite" className={`pill pill-${state.status}`}>
+                {STATUS_TEXT[state.status]}
+                {state.finishReason ? ` · finish reason: ${state.finishReason}` : ""}
+                {emptyFinish ? " · the model produced no text" : ""}
+              </div>
+              <button
+                type="button"
+                className="secondary small-button"
+                onClick={() => void copyOutput()}
+                disabled={state.text === ""}
+              >
+                {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
+
+            {state.error ? (
+              <div className="error" role="alert">
+                {state.error}
+              </div>
+            ) : null}
+
+            {/* Output is rendered as text nodes only. Model output is never parsed as HTML. */}
+            <section
+              className={`output${state.status === "streaming" ? " streaming" : ""}`}
+              aria-label="Output"
+              aria-live="off"
+              data-empty={state.text === "" ? "true" : "false"}
+              data-placeholder="The output appears here as tokens arrive."
+            >
+              {state.text}
+            </section>
+
+            {stats ? (
+              <div className="metrics" aria-label="Run metrics">
+                <span>{stats.tokens} tokens</span>
+                {stats.firstTokenMs !== null ? <span>first token {formatSeconds(stats.firstTokenMs)}</span> : null}
+                <span>total {formatSeconds(stats.totalMs)}</span>
+                {stats.tokensPerSecond !== null ? <span>{stats.tokensPerSecond.toFixed(1)} tokens/s</span> : null}
+              </div>
+            ) : null}
+          </section>
         </div>
-        <div>
-          <label htmlFor="max-tokens">Max tokens</label>
-          <input id="max-tokens" type="number" min={1} max={4096} value={maxTokens} onChange={(event) => setMaxTokens(Number(event.target.value))} disabled={busy} />
-        </div>
-        <div>
-          <label htmlFor="temperature">Temperature</label>
-          <input id="temperature" type="number" min={0} max={2} step={0.1} value={temperature} onChange={(event) => setTemperature(Number(event.target.value))} disabled={busy} />
-        </div>
-        <div>
-          <label htmlFor="top-p">Top-p</label>
-          <input id="top-p" type="number" min={0.01} max={1} step={0.05} value={topP} onChange={(event) => setTopP(Number(event.target.value))} disabled={busy} />
-        </div>
-        <div>
-          <label htmlFor="top-k">Top-k</label>
-          <input id="top-k" type="number" min={0} max={1000} value={topK} onChange={(event) => setTopK(Number(event.target.value))} disabled={busy} />
-        </div>
-        <div>
-          <label htmlFor="seed">Seed (optional)</label>
-          <input id="seed" type="number" min={0} value={seed} onChange={(event) => setSeed(event.target.value)} disabled={busy} />
-        </div>
+
+        <aside className="card settings">
+          <div>
+            <label htmlFor="model">Model</label>
+            <select
+              id="model"
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+              disabled={busy || models.length === 0}
+            >
+              {models.length === 0 ? <option value="">{modelsLoading ? "loading…" : "unavailable"}</option> : null}
+              {models.map((info) => (
+                <option key={info.id} value={info.id}>
+                  {info.id}
+                  {info.chatTemplate ? " (chat)" : ""}
+                </option>
+              ))}
+            </select>
+            {modelError ? (
+              <div className="error" role="alert">
+                {modelError}{" "}
+                <button type="button" className="secondary small-button" onClick={() => void loadModels()}>
+                  Retry
+                </button>
+              </div>
+            ) : null}
+          </div>
+          <div>
+            <label htmlFor="max-tokens">Max tokens</label>
+            <input
+              id="max-tokens"
+              type="number"
+              min={1}
+              max={4096}
+              value={maxTokens}
+              onChange={(event) => setMaxTokens(Number(event.target.value))}
+              disabled={busy}
+            />
+          </div>
+          <div>
+            <label htmlFor="temperature">Temperature</label>
+            <input
+              id="temperature"
+              type="number"
+              min={0}
+              max={2}
+              step={0.1}
+              value={temperature}
+              onChange={(event) => setTemperature(Number(event.target.value))}
+              disabled={busy}
+            />
+          </div>
+          <div>
+            <label htmlFor="top-p">Top-p</label>
+            <input
+              id="top-p"
+              type="number"
+              min={0.01}
+              max={1}
+              step={0.05}
+              value={topP}
+              onChange={(event) => setTopP(Number(event.target.value))}
+              disabled={busy}
+            />
+          </div>
+          <div>
+            <label htmlFor="top-k">Top-k</label>
+            <input
+              id="top-k"
+              type="number"
+              min={0}
+              max={1000}
+              value={topK}
+              onChange={(event) => setTopK(Number(event.target.value))}
+              disabled={busy}
+            />
+          </div>
+          <div>
+            <label htmlFor="seed">Seed (optional)</label>
+            <input
+              id="seed"
+              type="number"
+              min={0}
+              value={seed}
+              onChange={(event) => setSeed(event.target.value)}
+              disabled={busy}
+            />
+          </div>
+        </aside>
       </div>
-
-      <div className="actions">
-        <button type="button" onClick={() => void submit()} disabled={busy || problem !== null}>
-          Generate
-        </button>
-        <button type="button" className="secondary" onClick={cancel} disabled={!busy}>
-          Cancel (Esc)
-        </button>
-      </div>
-
-      {problem && prompt.trim() !== "" ? <div className="error">{problem}</div> : null}
-
-      <div className="status" role="status" aria-live="polite">
-        {STATUS_TEXT[state.status]}
-        {state.finishReason ? ` · finish reason: ${state.finishReason}` : ""}
-        {emptyFinish ? " · the model produced no text" : ""}
-      </div>
-      {state.error ? (
-        <div className="error" role="alert">
-          {state.error}
-        </div>
-      ) : null}
-
-      {/* Output is rendered as text nodes only. Model output is never parsed as HTML. */}
-      <section className="output" aria-label="Output" aria-live="off">
-        {state.text}
-      </section>
-    </main>
+    </div>
   );
 }

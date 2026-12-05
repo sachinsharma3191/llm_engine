@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError, generate, listModels, requestBody, streamEvents } from "@/lib/client";
 import { type Fixture, startFixture } from "./fixture-server";
 
@@ -102,5 +102,67 @@ describe("generate against a controlled engine fixture", () => {
     const body = requestBody({ prompt: "hi", max_tokens: 4, temperature: 0, top_p: 1, top_k: 0 }, false);
     expect(body).toMatchObject({ prompt: "hi", stream: true });
     expect(body).not.toHaveProperty("messages");
+  });
+});
+
+describe("generate watchdog", () => {
+  it("aborts a stream that goes silent and names the stall", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init?.signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+          },
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+      }),
+    );
+    const events: unknown[] = [];
+    await expect(
+      generate(
+        { prompt: "x", max_tokens: 1, temperature: 0, top_p: 1, top_k: 0 },
+        { onEvent: (event) => events.push(event), stallMs: 30, chat: false },
+      ),
+    ).rejects.toMatchObject({ kind: "timeout", status: 504 });
+    expect(events).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+
+  it("does not fire while events keep arriving", async () => {
+    const encoder = new TextEncoder();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const frames = [
+          'data: {"choices":[{"text":"a","finish_reason":null}]}\n\n',
+          'data: {"choices":[{"text":"b","finish_reason":null}]}\n\n',
+          "data: [DONE]\n\n",
+        ];
+        const body = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            for (const frame of frames) {
+              await new Promise((resolve) => setTimeout(resolve, 10));
+              controller.enqueue(encoder.encode(frame));
+            }
+            controller.close();
+          },
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+      }),
+    );
+    const texts: string[] = [];
+    await generate(
+      { prompt: "x", max_tokens: 1, temperature: 0, top_p: 1, top_k: 0 },
+      {
+        onEvent: (event) => {
+          if (event.type === "token") texts.push(event.text);
+        },
+        stallMs: 200,
+        chat: false,
+      },
+    );
+    expect(texts).toEqual(["a", "b"]);
+    vi.unstubAllGlobals();
   });
 });
