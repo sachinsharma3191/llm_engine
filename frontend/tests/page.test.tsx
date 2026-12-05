@@ -292,6 +292,32 @@ describe("chat thread", () => {
     });
   });
 
+  it("stops the running chat from the banner when another chat is open", async () => {
+    let aborted = false;
+    mockApi({
+      chat: (_body, init) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(encoder.encode(delta("still going")));
+            init.signal?.addEventListener("abort", () => {
+              aborted = true;
+              c.error(new DOMException("aborted", "AbortError"));
+            });
+          },
+        });
+        return new Response(body, { status: 200 });
+      },
+    });
+    await renderReady();
+    typeAndSend("long question");
+    await waitFor(() => expect(screen.getByText("still going")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /New chat/ }));
+    await waitFor(() => expect(screen.getByText(/Answering in/)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(aborted).toBe(true));
+    await waitFor(() => expect(screen.queryByText(/Answering in/)).toBeNull());
+  });
+
   it("does not pull the reader back to the bottom after scrolling up", async () => {
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;

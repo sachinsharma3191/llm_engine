@@ -494,6 +494,9 @@ export default function Page() {
             <button type="button" className="secondary small-button" onClick={() => setActiveId(runningThreadId)}>
               Open chat
             </button>
+            <button type="button" className="secondary small-button" onClick={stop}>
+              Stop
+            </button>
           </div>
         ) : null}
 

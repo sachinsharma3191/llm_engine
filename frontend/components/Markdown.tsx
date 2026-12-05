@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import { type Block, type Inline, parseMarkdown } from "@/lib/markdown";
 
 function Inlines({ parts }: { parts: Inline[] }) {
@@ -9,6 +12,33 @@ function Inlines({ parts }: { parts: Inline[] }) {
         return <span key={index}>{part.text}</span>;
       })}
     </>
+  );
+}
+
+/** A fenced code block with its own copy button, so the code can be copied without the rest of the reply. */
+function CodeBlock({ language, text }: { language: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <div className="md-code">
+      <div className="md-code-bar">
+        <span className="md-code-lang">{language}</span>
+        <button type="button" className="ghost small-button" aria-label="Copy code" onClick={() => void copy()}>
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre>
+        <code>{text}</code>
+      </pre>
+    </div>
   );
 }
 
@@ -35,14 +65,7 @@ function BlockView({ block }: { block: Block }) {
       );
     }
     case "code":
-      return (
-        <div className="md-code">
-          {block.language ? <div className="md-code-lang">{block.language}</div> : null}
-          <pre>
-            <code>{block.text}</code>
-          </pre>
-        </div>
-      );
+      return <CodeBlock language={block.language} text={block.text} />;
     case "paragraph":
       return (
         <p>
