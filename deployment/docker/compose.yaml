@@ -95,8 +95,10 @@ services:
         condition: service_completed_successfully
       state-db:
         condition: service_healthy
+      # Optional: the engine fails open without Redis, so a stopped cache must not block startup.
       cache:
         condition: service_healthy
+        required: false
     stop_grace_period: 35s
     restart: unless-stopped
 
