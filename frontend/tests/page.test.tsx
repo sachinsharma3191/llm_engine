@@ -239,3 +239,29 @@ describe("Model dropdown", () => {
   });
 });
 
+describe("Model follows the engine", () => {
+  it("switches the dropdown when the loaded model changes, keeping the user's pick otherwise", async () => {
+    let active = "first/model";
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/catalog")) {
+        const list = active === "first/model"
+          ? [{ id: "first/model" }, { id: "second/model" }]
+          : [{ id: "second/model" }, { id: "first/model" }];
+        return jsonResponse(catalogFrom(list));
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    render(<Page />);
+    await waitFor(() => expect(screen.getByRole("option", { name: /first\/model/ })).toBeTruthy());
+    expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe("first/model");
+
+    // The engine loads another model: the console follows on the next refresh.
+    active = "second/model";
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe("second/model"));
+  });
+});
+

@@ -47,6 +47,7 @@ export default function Page() {
   const [stats, setStats] = useState<RunStats | null>(null);
   const [copied, setCopied] = useState(false);
   const controller = useRef<AbortController | null>(null);
+  const activeRef = useRef<string | null>(null);
   const busy = isBusy(state.status);
 
   // Retries a few times with backoff, so a model service still starting does not
@@ -58,9 +59,14 @@ export default function Page() {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const data = await fetchCatalog();
+        // When the engine loads a different model, follow it, so the console never
+        // sits on a model that is not the one answering. Otherwise keep the user's pick.
+        const previous = activeRef.current;
+        activeRef.current = data.active;
         setCatalog(data.models);
         setActiveId(data.active);
         setModel((current) => {
+          if (data.active && data.active !== previous) return data.active;
           if (data.models.some((m) => m.id === current)) return current;
           return data.active ?? data.models.find((m) => m.installed)?.id ?? data.models[0]?.id ?? "";
         });
