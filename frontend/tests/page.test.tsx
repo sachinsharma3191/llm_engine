@@ -221,4 +221,27 @@ describe("chat thread", () => {
     fireEvent.change(screen.getByLabelText("Model"), { target: { value: "other/chat" } });
     expect(screen.getByRole("button", { name: "Load" })).toBeTruthy();
   });
+  it("marks a reply cut off at the token limit and continues it on request", async () => {
+    let call = 0;
+    const fetchMock = mockApi({
+      chat: () => {
+        call += 1;
+        if (call === 1) {
+          return sseFrames([delta("const x = "), 'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n', "data: [DONE]\n\n"]);
+        }
+        return sseFrames([delta("42;"), "data: [DONE]\n\n"]);
+      },
+    });
+    await renderReady();
+    typeAndSend("show a constant");
+    await waitFor(() => expect(screen.getByText(/incomplete/)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(screen.getByText("42;")).toBeTruthy());
+    const bodies = fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/chat").map((c) => JSON.parse(String(c[1]?.body)));
+    expect(bodies[1].messages).toEqual([
+      { role: "user", content: "show a constant" },
+      { role: "assistant", content: "const x = " },
+      { role: "user", content: "Continue from exactly where you stopped." },
+    ]);
+  });
 });

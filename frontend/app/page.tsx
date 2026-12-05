@@ -31,6 +31,15 @@ const SUGGESTIONS = [
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const CONTINUE_PROMPT = "Continue from exactly where you stopped.";
+
+function lastAssistantIdOf(thread: Thread): string | null {
+  for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
+    if (thread.messages[i].role === "assistant") return thread.messages[i].id;
+  }
+  return null;
+}
+
 export default function Page() {
   const [threads, setThreads] = useState<Thread[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -51,7 +60,8 @@ export default function Page() {
   const [loadingModel, setLoadingModel] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [maxTokens, setMaxTokens] = useState(512);
+  // The engine replies up to 1024 tokens. Defaulting to that keeps answers from being cut off.
+  const [maxTokens, setMaxTokens] = useState(1024);
   const [temperature, setTemperature] = useState(0.7);
 
   /** Keeps the latest threads in a ref, so streams and handlers never read stale state. */
@@ -159,6 +169,7 @@ export default function Page() {
       controller.current = abort;
       setRunningId(messageId);
       let failure: string | null = null;
+      let finishReason: string | null = null;
       const lastUser = [...history].reverse().find((turn) => turn.role === "user")?.content ?? "";
       try {
         await generate(
@@ -177,6 +188,8 @@ export default function Page() {
             onEvent: (event) => {
               if (event.type === "token") {
                 commit(appendText(threadsRef.current, threadId, messageId, event.text));
+              } else if (event.type === "finish") {
+                finishReason = event.reason;
               } else if (event.type === "error") {
                 failure = event.message;
               }
@@ -187,6 +200,8 @@ export default function Page() {
           commit(setStatus(threadsRef.current, threadId, messageId, "cancelled"));
         } else if (failure !== null) {
           commit(setStatus(threadsRef.current, threadId, messageId, "error", failure));
+        } else if (finishReason === "length") {
+          commit(setStatus(threadsRef.current, threadId, messageId, "truncated"));
         } else {
           commit(setStatus(threadsRef.current, threadId, messageId, "done"));
         }
@@ -231,6 +246,18 @@ export default function Page() {
       commit(cut);
       const history = historyFor(activeThread(cut, thread.id) as Thread);
       if (history.length === 0) return;
+      void runAnswer(thread.id, history);
+    },
+    [running, thread, selectedReady, commit, runAnswer],
+  );
+
+  const continueReply = useCallback(
+    (message: Message) => {
+      if (running || thread === null || !selectedReady) return;
+      if (lastAssistantIdOf(thread) !== message.id) return;
+      const added = addMessage(threadsRef.current, thread.id, "user", CONTINUE_PROMPT);
+      commit(added.threads);
+      const history = historyFor(activeThread(threadsRef.current, thread.id) as Thread);
       void runAnswer(thread.id, history);
     },
     [running, thread, selectedReady, commit, runAnswer],
@@ -388,7 +415,7 @@ export default function Page() {
               <div className="settings-body">
                 <div>
                   <label htmlFor="max-tokens">Max tokens</label>
-                  <input id="max-tokens" type="number" min={1} max={4096} value={maxTokens} onChange={(event) => setMaxTokens(Number(event.target.value))} disabled={running} />
+                  <input id="max-tokens" type="number" min={1} max={1024} value={maxTokens} onChange={(event) => setMaxTokens(Number(event.target.value))} disabled={running} />
                 </div>
                 <div>
                   <label htmlFor="temperature">Temperature</label>
@@ -449,6 +476,16 @@ export default function Page() {
                   <div className="muted small">The model produced no text.</div>
                 ) : null}
                 {message.status === "cancelled" ? <div className="muted small">Stopped. Partial reply kept.</div> : null}
+                {message.status === "truncated" ? (
+                  <div className="notice small" role="status">
+                    Cut off at the {maxTokens}-token limit, so this reply is incomplete.
+                    {message.id === lastAssistantId && !running && selectedReady ? (
+                      <button type="button" className="secondary small-button" onClick={() => continueReply(message)}>
+                        Continue
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
                 {message.status === "error" ? (
                   <div className="error" role="alert">
                     {message.error ?? "generation failed"}

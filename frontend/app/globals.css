@@ -842,3 +842,15 @@ table.jobs {
   background: transparent;
   padding: 0;
 }
+
+.notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+}

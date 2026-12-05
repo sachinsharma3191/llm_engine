@@ -7,7 +7,8 @@
  */
 
 export type Role = "user" | "assistant";
-export type MessageStatus = "done" | "streaming" | "cancelled" | "error";
+/** "truncated": the engine stopped at the token limit, so the reply is incomplete. */
+export type MessageStatus = "done" | "streaming" | "cancelled" | "error" | "truncated";
 
 export interface Message {
   id: string;
