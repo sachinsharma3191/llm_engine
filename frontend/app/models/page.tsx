@@ -107,8 +107,8 @@ export default function ModelsPage() {
         </div>
       );
     }
-    if (model.active) return <span className="badge ok">active</span>;
-    if (model.installed) return <span className="badge">installed</span>;
+    if (model.active) return <span className="badge ok">loaded</span>;
+    if (model.installed) return <span className="badge">downloaded</span>;
     return <span className="muted">not downloaded</span>;
   }
 
@@ -219,14 +219,16 @@ export default function ModelsPage() {
                       Download
                     </button>
                   ) : null}
-                  <button
-                    type="button"
-                    disabled={switching || model.active || pending === model.id || model.download !== null}
-                    onClick={() => void act("load", model.id)}
-                    title={model.download ? "finish the download first" : undefined}
-                  >
-                    Use
-                  </button>
+                  {model.installed && !model.active ? (
+                    <button
+                      type="button"
+                      disabled={switching || pending === model.id || model.download !== null}
+                      onClick={() => void act("load", model.id)}
+                      title={model.download ? "finish the download first" : "load this model into the engine"}
+                    >
+                      Load
+                    </button>
+                  ) : null}
                   {model.installed && !model.active && !model.download ? (
                     <button
                       type="button"
@@ -257,7 +259,7 @@ export default function ModelsPage() {
           Download
         </button>
         <button type="button" disabled={switching || custom.trim() === ""} onClick={() => void act("load", custom.trim())}>
-          Use
+          Load
         </button>
       </div>
     </main>

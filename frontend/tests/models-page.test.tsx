@@ -35,7 +35,7 @@ describe("Models page", () => {
   it("lists supported models with their status and the active one", async () => {
     render(<ModelsPage />);
     expect(await screen.findByText("Qwen/Qwen2.5-1.5B-Instruct")).toBeTruthy();
-    expect(screen.getByText("active")).toBeTruthy();
+    expect(screen.getByText("loaded")).toBeTruthy();
     expect(screen.getByText("not downloaded")).toBeTruthy();
   });
 
@@ -67,7 +67,7 @@ describe("Models page", () => {
     expect(screen.getByRole("progressbar", { name: /Download progress/ })).toBeTruthy();
   });
 
-  it("keeps Use available for other models while a download runs", async () => {
+  it("keeps Load available for other downloaded models while a download runs", async () => {
     const downloading = {
       ...catalog,
       models: [
@@ -81,17 +81,18 @@ describe("Models page", () => {
     });
     render(<ModelsPage />);
     await screen.findByText("10%");
-    const useButtons = screen.getAllByRole("button", { name: "Use" }) as HTMLButtonElement[];
-    expect(useButtons[0].disabled).toBe(false);
-    expect(useButtons[1].disabled).toBe(true);
+    const loadButtons = screen.getAllByRole("button", { name: "Load" }) as HTMLButtonElement[];
+    expect(loadButtons).toHaveLength(1);
+    expect(loadButtons[0].disabled).toBe(false);
   });
 
-  it("does not offer Use for the model already active", async () => {
+  it("offers Load only for downloaded models that are not loaded, and Download only for missing ones", async () => {
     render(<ModelsPage />);
     await screen.findByText("Qwen/Qwen2.5-1.5B-Instruct");
-    const useButtons = screen.getAllByRole("button", { name: "Use" }) as HTMLButtonElement[];
-    expect(useButtons[0].disabled).toBe(true);
-    expect(useButtons[1].disabled).toBe(false);
+    const table = within(screen.getByRole("table"));
+    expect(table.queryAllByRole("button", { name: "Load" })).toHaveLength(0);
+    expect(table.getAllByRole("button", { name: "Download" })).toHaveLength(1);
+    expect(screen.getByText("not downloaded")).toBeTruthy();
   });
 });
 
