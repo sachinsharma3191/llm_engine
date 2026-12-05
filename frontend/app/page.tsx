@@ -1,57 +1,92 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ApiClientError, type GenerationParams, generate } from "@/lib/client";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Markdown } from "@/components/Markdown";
 import { type CatalogModel, fetchCatalog, jobStatus, startJob } from "@/lib/catalog";
-import { generationReducer, initialState, isBusy, type Status } from "@/lib/generation-state";
+import { generate } from "@/lib/client";
 import { validateInputs } from "@/lib/validation";
+import {
+  type ChatTurn,
+  type Message,
+  type Thread,
+  activeThread,
+  addMessage,
+  appendText,
+  createThread,
+  historyFor,
+  loadThreads,
+  removeThread,
+  saveThreads,
+  setStatus,
+  sortThreads,
+  truncateAt,
+} from "@/lib/threads";
 
-const STATUS_TEXT: Record<Status, string> = {
-  idle: "Ready",
-  loading: "Waiting for the first token",
-  streaming: "Streaming",
-  done: "Finished",
-  error: "Failed",
-  cancelled: "Cancelled — partial output kept",
-};
-
-interface RunStats {
-  tokens: number;
-  firstTokenMs: number | null;
-  totalMs: number;
-  tokensPerSecond: number | null;
-}
+const SUGGESTIONS = [
+  "Teach me TypeScript basics with a short example",
+  "Explain Zig's comptime in simple terms",
+  "Compare Zig and Rust for systems code",
+];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function formatSeconds(ms: number): string {
-  return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
-}
-
 export default function Page() {
-  const [state, dispatch] = useReducer(generationReducer, initialState);
-  const [prompt, setPrompt] = useState("");
-  const [model, setModel] = useState("");
-  const [catalog, setCatalog] = useState<CatalogModel[]>([]);
+  const [threads, setThreads] = useState<Thread[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [hydrated, setHydrated] = useState(false);
+  const threadsRef = useRef<Thread[]>([]);
+  const [draft, setDraft] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [runningId, setRunningId] = useState<string | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [catalog, setCatalog] = useState<CatalogModel[]>([]);
+  const [activeModelId, setActiveModelId] = useState<string | null>(null);
+  const activeRef = useRef<string | null>(null);
+  const [model, setModel] = useState("");
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelError, setModelError] = useState<string | null>(null);
   const [loadingModel, setLoadingModel] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [maxTokens, setMaxTokens] = useState(64);
-  const [temperature, setTemperature] = useState(0);
-  const [topP, setTopP] = useState(1);
-  const [topK, setTopK] = useState(0);
-  const [seed, setSeed] = useState("");
-  const [stats, setStats] = useState<RunStats | null>(null);
-  const [copied, setCopied] = useState(false);
-  const controller = useRef<AbortController | null>(null);
-  const activeRef = useRef<string | null>(null);
-  const busy = isBusy(state.status);
 
-  // Retries a few times with backoff, so a model service still starting does not
-  // leave the page stuck on "unavailable". The catalog says which models are downloaded.
+  const [maxTokens, setMaxTokens] = useState(512);
+  const [temperature, setTemperature] = useState(0.7);
+
+  /** Keeps the latest threads in a ref, so streams and handlers never read stale state. */
+  const commit = useCallback((next: Thread[]) => {
+    threadsRef.current = next;
+    setThreads(next);
+  }, []);
+
+  // Restore saved threads once, on the client only.
+  useEffect(() => {
+    let saved: Thread[] = [];
+    try {
+      saved = loadThreads(window.localStorage);
+    } catch {
+      saved = [];
+    }
+    const initial = saved.length > 0 ? saved : [createThread("")];
+    threadsRef.current = initial;
+    setThreads(initial);
+    setActiveId(sortThreads(initial)[0].id);
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const timer = setTimeout(() => {
+      try {
+        saveThreads(window.localStorage, threadsRef.current);
+      } catch {
+        // Storage can be unavailable; the conversation still works in memory.
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [threads, hydrated]);
+
   const loadModels = useCallback(async () => {
     setModelsLoading(true);
     setModelError(null);
@@ -59,12 +94,11 @@ export default function Page() {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const data = await fetchCatalog();
-        // When the engine loads a different model, follow it, so the console never
-        // sits on a model that is not the one answering. Otherwise keep the user's pick.
+        // When the engine loads a different model, follow it. Otherwise keep the user's pick.
         const previous = activeRef.current;
         activeRef.current = data.active;
         setCatalog(data.models);
-        setActiveId(data.active);
+        setActiveModelId(data.active);
         setModel((current) => {
           if (data.active && data.active !== previous) return data.active;
           if (data.models.some((m) => m.id === current)) return current;
@@ -83,16 +117,16 @@ export default function Page() {
 
   useEffect(() => {
     void loadModels();
-    // Downloads happen on the Models page; refresh the list when the user returns here.
     const onFocus = () => void loadModels();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [loadModels]);
 
   const selected = catalog.find((m) => m.id === model) ?? null;
-  const selectedReady = selected !== null && selected.installed && selected.id === activeId;
+  const selectedReady = selected !== null && selected.installed && selected.id === activeModelId && selected.chat;
+  const thread = activeThread(threads, activeId);
+  const running = runningId !== null;
 
-  // Loads a downloaded model into the engine and waits for the job to finish.
   const useModel = useCallback(
     async (id: string) => {
       setLoadingModel(id);
@@ -115,304 +149,355 @@ export default function Page() {
     [loadModels],
   );
 
-  const cancel = useCallback(() => {
-    if (controller.current) {
-      controller.current.abort();
-      controller.current = null;
-    }
-    dispatch({ type: "cancel" });
+  /** Streams one answer into a new assistant message, from the given history. */
+  const runAnswer = useCallback(
+    async (threadId: string, history: ChatTurn[]) => {
+      const placeholder = addMessage(threadsRef.current, threadId, "assistant", "", "streaming");
+      const messageId = placeholder.messageId;
+      commit(placeholder.threads);
+      const abort = new AbortController();
+      controller.current = abort;
+      setRunningId(messageId);
+      let failure: string | null = null;
+      const lastUser = [...history].reverse().find((turn) => turn.role === "user")?.content ?? "";
+      try {
+        await generate(
+          {
+            prompt: lastUser,
+            messages: history,
+            max_tokens: maxTokens,
+            temperature,
+            top_p: 1,
+            top_k: 0,
+            model,
+          },
+          {
+            signal: abort.signal,
+            chat: true,
+            onEvent: (event) => {
+              if (event.type === "token") {
+                commit(appendText(threadsRef.current, threadId, messageId, event.text));
+              } else if (event.type === "error") {
+                failure = event.message;
+              }
+            },
+          },
+        );
+        if (abort.signal.aborted) {
+          commit(setStatus(threadsRef.current, threadId, messageId, "cancelled"));
+        } else if (failure !== null) {
+          commit(setStatus(threadsRef.current, threadId, messageId, "error", failure));
+        } else {
+          commit(setStatus(threadsRef.current, threadId, messageId, "done"));
+        }
+      } catch (error) {
+        if (abort.signal.aborted) {
+          commit(setStatus(threadsRef.current, threadId, messageId, "cancelled"));
+        } else {
+          const message = error instanceof Error ? error.message : "unexpected failure";
+          commit(setStatus(threadsRef.current, threadId, messageId, "error", message));
+        }
+      } finally {
+        if (controller.current === abort) controller.current = null;
+        setRunningId(null);
+      }
+    },
+    [commit, maxTokens, temperature, model],
+  );
+
+  const send = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (trimmed === "" || running || !selectedReady || thread === null) return;
+      const invalid = validateInputs({ prompt: trimmed, maxTokens, temperature, topP: 1, topK: 0, seed: "" });
+      if (invalid) {
+        setNotice(invalid);
+        return;
+      }
+      setNotice(null);
+      setDraft("");
+      const added = addMessage(threadsRef.current, thread.id, "user", trimmed);
+      commit(added.threads);
+      const history = historyFor(activeThread(threadsRef.current, thread.id) as Thread);
+      void runAnswer(thread.id, history);
+    },
+    [running, selectedReady, thread, maxTokens, temperature, commit, runAnswer],
+  );
+
+  const regenerate = useCallback(
+    (message: Message) => {
+      if (running || thread === null || !selectedReady) return;
+      const cut = truncateAt(threadsRef.current, thread.id, message.id);
+      commit(cut);
+      const history = historyFor(activeThread(cut, thread.id) as Thread);
+      if (history.length === 0) return;
+      void runAnswer(thread.id, history);
+    },
+    [running, thread, selectedReady, commit, runAnswer],
+  );
+
+  const stop = useCallback(() => {
+    controller.current?.abort();
   }, []);
 
-  // Escape cancels a running generation from anywhere on the page.
   useEffect(() => {
-    if (!busy) return;
+    if (!running) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") cancel();
+      if (event.key === "Escape") stop();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, cancel]);
+  }, [running, stop]);
 
-  const chat = selected?.chat === true;
-  const problem = validateInputs({ prompt, maxTokens, temperature, topP, topK, seed });
+  const newChat = useCallback(() => {
+    const next = createThread(model);
+    commit([next, ...threadsRef.current]);
+    setActiveId(next.id);
+    setDraft("");
+    setNotice(null);
+  }, [commit, model]);
 
-  const submit = useCallback(async () => {
-    if (busy) return;
-    const invalid = validateInputs({ prompt, maxTokens, temperature, topP, topK, seed });
-    if (invalid) {
-      dispatch({ type: "error", message: invalid });
-      return;
-    }
-    const params: GenerationParams = {
-      prompt,
-      max_tokens: maxTokens,
-      temperature,
-      top_p: topP,
-      top_k: topK,
-      ...(model ? { model } : {}),
-      ...(seed.trim() !== "" ? { seed: Number(seed) } : {}),
-    };
-    const abort = new AbortController();
-    controller.current = abort;
-    const run = { started: performance.now(), firstAt: null as number | null, count: 0 };
-    setStats(null);
-    setCopied(false);
-    dispatch({ type: "start" });
-    try {
-      await generate(params, {
-        signal: abort.signal,
-        chat,
-        onEvent: (event) => {
-          if (event.type === "token") {
-            if (run.firstAt === null) run.firstAt = performance.now();
-            run.count += 1;
-            dispatch({ type: "token", text: event.text });
-          } else if (event.type === "finish") dispatch({ type: "finish", reason: event.reason });
-          else if (event.type === "error") dispatch({ type: "error", message: event.message });
-          else dispatch({ type: "done" });
-        },
-      });
-      if (!abort.signal.aborted) dispatch({ type: "done" });
-    } catch (error) {
-      if (abort.signal.aborted) dispatch({ type: "cancel" });
-      else if (error instanceof ApiClientError) dispatch({ type: "error", message: error.message });
-      else dispatch({ type: "error", message: error instanceof Error ? error.message : "unexpected failure" });
-    } finally {
-      const end = performance.now();
-      if (run.count > 0) {
-        const firstAt = run.firstAt;
-        setStats({
-          tokens: run.count,
-          firstTokenMs: firstAt === null ? null : firstAt - run.started,
-          totalMs: end - run.started,
-          tokensPerSecond:
-            firstAt !== null && end > firstAt && run.count > 1
-              ? (run.count - 1) / ((end - firstAt) / 1000)
-              : null,
-        });
+  const deleteChat = useCallback(
+    (id: string) => {
+      if (running && thread?.id === id) return;
+      const remaining = removeThread(threadsRef.current, id);
+      if (remaining.length === 0) {
+        const fresh = createThread(model);
+        commit([fresh]);
+        setActiveId(fresh.id);
+        return;
       }
-      if (controller.current === abort) controller.current = null;
-    }
-  }, [busy, prompt, maxTokens, temperature, topP, topK, model, seed, chat]);
+      commit(remaining);
+      if (activeId === id) setActiveId(sortThreads(remaining)[0].id);
+    },
+    [activeId, commit, model, running, thread],
+  );
 
-  const onPromptKey = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      void submit();
-    }
-  };
-
-  const copyOutput = async () => {
+  const copyMessage = async (message: Message) => {
     try {
-      await navigator.clipboard.writeText(state.text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      await navigator.clipboard.writeText(message.content);
+      setCopiedId(message.id);
+      setTimeout(() => setCopiedId((current) => (current === message.id ? null : current)), 1500);
     } catch {
-      setCopied(false);
+      setCopiedId(null);
     }
   };
 
-  const emptyFinish = state.status === "done" && state.text === "";
-  const generateDisabled = busy || problem !== null || modelsLoading || !selectedReady;
+  // Keep the newest message in view while an answer streams.
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const messageCount = thread?.messages.length ?? 0;
+  const lastContent = thread?.messages[messageCount - 1]?.content ?? "";
+  useEffect(() => {
+    endRef.current?.scrollIntoView?.({ block: "end" });
+  }, [messageCount, lastContent]);
+
+  const onComposerKey = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      send(draft);
+    }
+  };
+
+  const lastAssistantId = useMemo(() => {
+    const list = thread?.messages ?? [];
+    for (let i = list.length - 1; i >= 0; i -= 1) if (list[i].role === "assistant") return list[i].id;
+    return null;
+  }, [thread]);
+
+  const composerHint = !selected
+    ? "Choose a model to start."
+    : !selected.chat
+      ? "This is a base model. Pick a chat model to hold a conversation."
+      : !selected.installed
+        ? "This model is not downloaded yet. Download it on the Models page."
+        : selected.id !== activeModelId
+          ? "This model is downloaded but not loaded. Load it to chat."
+          : null;
+
+  const statusText = running ? "Answering" : selectedReady ? "Ready" : "Not ready";
 
   return (
-    <div className="console">
-      <header className="console-head">
-        <div>
-          <h1>Inference console</h1>
-          <p className="muted">Generate text from the local engine. Tokens stream as they are produced.</p>
+    <div className="chat-app">
+      <aside className="chat-sidebar" aria-label="Chats">
+        <div className="sidebar-top">
+          <button type="button" className="new-chat" onClick={newChat}>
+            + New chat
+          </button>
         </div>
-        <Link className="link-button" href="/models">
-          Models
-        </Link>
-      </header>
-
-      <div className="console-grid">
-        <div className="stack">
-          <section className="card">
-            <label htmlFor="prompt">Prompt</label>
-            <textarea
-              id="prompt"
-              value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
-              onKeyDown={onPromptKey}
-              placeholder="Write a prompt. Press Ctrl+Enter (Cmd+Enter) to generate."
-              disabled={busy}
-            />
-            <div className="actions">
-              <button type="button" onClick={() => void submit()} disabled={generateDisabled}>
-                Generate
-              </button>
-              <button type="button" className="secondary" onClick={cancel} disabled={!busy}>
-                Cancel (Esc)
-              </button>
-            </div>
-            {problem && prompt.trim() !== "" ? <div className="error">{problem}</div> : null}
-          </section>
-
-          <section className="card output-card">
-            <div className="toolbar">
-              <div role="status" aria-live="polite" className={`pill pill-${state.status}`}>
-                {STATUS_TEXT[state.status]}
-                {state.finishReason ? ` · finish reason: ${state.finishReason}` : ""}
-                {emptyFinish ? " · the model produced no text" : ""}
-              </div>
+        <nav className="thread-list">
+          {sortThreads(threads).map((item) => (
+            <div key={item.id} className={`thread-row${item.id === activeId ? " current" : ""}`}>
               <button
                 type="button"
-                className="secondary small-button"
-                onClick={() => void copyOutput()}
-                disabled={state.text === ""}
+                className="thread-open"
+                aria-current={item.id === activeId ? "true" : undefined}
+                onClick={() => {
+                  setActiveId(item.id);
+                  setDraft("");
+                  setNotice(null);
+                }}
               >
-                {copied ? "Copied" : "Copy"}
+                {item.title}
+              </button>
+              <button
+                type="button"
+                className="thread-delete"
+                aria-label={`Delete chat: ${item.title}`}
+                onClick={() => deleteChat(item.id)}
+                disabled={running && item.id === activeId}
+              >
+                ×
               </button>
             </div>
-
-            {state.error ? (
-              <div className="error" role="alert">
-                {state.error}
-              </div>
-            ) : null}
-
-            {/* Output is rendered as text nodes only. Model output is never parsed as HTML. */}
-            <section
-              className={`output${state.status === "streaming" ? " streaming" : ""}`}
-              aria-label="Output"
-              aria-live="off"
-              data-empty={state.text === "" ? "true" : "false"}
-              data-placeholder="The output appears here as tokens arrive."
-            >
-              {state.text}
-            </section>
-
-            {stats ? (
-              <div className="metrics" aria-label="Run metrics">
-                <span>{stats.tokens} tokens</span>
-                {stats.firstTokenMs !== null ? <span>first token {formatSeconds(stats.firstTokenMs)}</span> : null}
-                <span>total {formatSeconds(stats.totalMs)}</span>
-                {stats.tokensPerSecond !== null ? <span>{stats.tokensPerSecond.toFixed(1)} tokens/s</span> : null}
-              </div>
-            ) : null}
-          </section>
+          ))}
+        </nav>
+        <div className="sidebar-foot">
+          <Link href="/models">Models</Link>
         </div>
+      </aside>
 
-        <aside className="card settings">
-          <div>
+      <section className="chat-main">
+        <header className="chat-top">
+          <div className="model-picker">
             <label htmlFor="model">Model</label>
-            <select
-              id="model"
-              value={model}
-              onChange={(event) => setModel(event.target.value)}
-              disabled={busy || catalog.length === 0}
-            >
+            <select id="model" value={model} onChange={(event) => setModel(event.target.value)} disabled={running || catalog.length === 0}>
               {catalog.length === 0 ? <option value="">{modelsLoading ? "loading…" : "unavailable"}</option> : null}
               {catalog.map((info) => {
-                const ready = info.installed;
-                const tag = info.id === activeId ? "loaded" : ready ? "downloaded" : "not downloaded";
+                const tag = info.id === activeModelId ? "loaded" : info.installed ? "downloaded" : "not downloaded";
+                const base = info.chat ? "" : " (base)";
                 return (
-                  <option key={info.id} value={info.id} disabled={!ready}>
+                  <option key={info.id} value={info.id} disabled={!info.installed || !info.chat}>
                     {info.id}
-                    {info.chat ? " (chat)" : ""} · {tag}
+                    {base} · {tag}
                   </option>
                 );
               })}
             </select>
-            {modelError ? (
-              <div className="error" role="alert">
-                {modelError}{" "}
-                <button type="button" className="secondary small-button" onClick={() => void loadModels()}>
-                  Retry
-                </button>
-              </div>
+            {selected && selected.installed && selected.chat && selected.id !== activeModelId ? (
+              <button type="button" className="small-button" onClick={() => void useModel(selected.id)} disabled={loadingModel !== null || running}>
+                {loadingModel === selected.id ? "Loading…" : "Load"}
+              </button>
             ) : null}
-            {selected ? (
-              <div className="model-hint" data-state={selectedReady ? "ready" : selected.installed ? "downloaded" : "missing"}>
-                {selectedReady ? (
-                  <span>Ready. This model is loaded and answering requests.</span>
-                ) : selected.installed ? (
-                  <>
-                    <span>Downloaded, but not loaded. Load it to use it (a few seconds).</span>
-                    <button
-                      type="button"
-                      className="small-button"
-                      onClick={() => void useModel(selected.id)}
-                      disabled={loadingModel !== null || busy}
-                    >
-                      {loadingModel === selected.id ? "Loading…" : "Load this model"}
-                    </button>
-                  </>
+          </div>
+          <div className="top-right">
+            <span role="status" aria-live="polite" className={`pill pill-${running ? "streaming" : selectedReady ? "done" : "idle"}`}>
+              {statusText}
+            </span>
+            <details className="settings-menu">
+              <summary>Settings</summary>
+              <div className="settings-body">
+                <div>
+                  <label htmlFor="max-tokens">Max tokens</label>
+                  <input id="max-tokens" type="number" min={1} max={4096} value={maxTokens} onChange={(event) => setMaxTokens(Number(event.target.value))} disabled={running} />
+                </div>
+                <div>
+                  <label htmlFor="temperature">Temperature</label>
+                  <input id="temperature" type="number" min={0} max={2} step={0.1} value={temperature} onChange={(event) => setTemperature(Number(event.target.value))} disabled={running} />
+                </div>
+              </div>
+            </details>
+          </div>
+        </header>
+
+        {modelError ? (
+          <div className="banner error" role="alert">
+            {modelError}{" "}
+            <button type="button" className="secondary small-button" onClick={() => void loadModels()}>
+              Retry
+            </button>
+          </div>
+        ) : null}
+        {loadError ? (
+          <div className="banner error" role="alert">
+            {loadError}
+          </div>
+        ) : null}
+
+        <div className="messages" aria-label="Conversation">
+          {thread && thread.messages.length === 0 ? (
+            <div className="empty-state">
+              <h1>What would you like to explore?</h1>
+              <p className="muted">Ask a question. The model answers from the conversation so far.</p>
+              <div className="suggestions">
+                {SUGGESTIONS.map((text) => (
+                  <button key={text} type="button" className="suggestion" onClick={() => setDraft(text)} disabled={running}>
+                    {text}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {thread?.messages.map((message) => (
+            <article key={message.id} className={`msg msg-${message.role}`} data-status={message.status}>
+              <div className="msg-role">{message.role === "user" ? "You" : "Assistant"}</div>
+              <div className="msg-body">
+                {message.role === "user" ? (
+                  <div className="user-text">{message.content}</div>
+                ) : message.content === "" && message.status === "streaming" ? (
+                  <div className="thinking" aria-label="Thinking">
+                    <span />
+                    <span />
+                    <span />
+                  </div>
                 ) : (
-                  <span>
-                    Not downloaded. Download {selected.params_billion} B parameters first on the{" "}
-                    <Link href="/models">Models page</Link>.
-                  </span>
+                  <div className={message.status === "streaming" ? "assistant-text streaming" : "assistant-text"}>
+                    <Markdown source={message.content} />
+                  </div>
                 )}
-                {loadError ? <div className="error" role="alert">{loadError}</div> : null}
+                {message.status === "done" && message.role === "assistant" && message.content.trim() === "" ? (
+                  <div className="muted small">The model produced no text.</div>
+                ) : null}
+                {message.status === "cancelled" ? <div className="muted small">Stopped. Partial reply kept.</div> : null}
+                {message.status === "error" ? (
+                  <div className="error" role="alert">
+                    {message.error ?? "generation failed"}
+                  </div>
+                ) : null}
+                <div className="msg-actions">
+                  {message.role === "assistant" && message.content !== "" && message.status !== "streaming" ? (
+                    <button type="button" className="ghost small-button" onClick={() => void copyMessage(message)}>
+                      {copiedId === message.id ? "Copied" : "Copy"}
+                    </button>
+                  ) : null}
+                  {message.role === "assistant" && message.id === lastAssistantId && !running && selectedReady ? (
+                    <button type="button" className="ghost small-button" onClick={() => regenerate(message)}>
+                      Regenerate
+                    </button>
+                  ) : null}
+                </div>
               </div>
-            ) : null}
-          </div>
-          <div>
-            <label htmlFor="max-tokens">Max tokens</label>
-            <input
-              id="max-tokens"
-              type="number"
-              min={1}
-              max={4096}
-              value={maxTokens}
-              onChange={(event) => setMaxTokens(Number(event.target.value))}
-              disabled={busy}
+            </article>
+          ))}
+          <div ref={endRef} />
+        </div>
+
+        <footer className="composer">
+          {notice ? <div className="error small">{notice}</div> : null}
+          {composerHint ? <div className="muted small composer-hint">{composerHint}</div> : null}
+          <div className="composer-box">
+            <textarea
+              id="prompt"
+              aria-label="Message"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={onComposerKey}
+              placeholder={selectedReady ? "Message the model. Enter sends, Shift+Enter adds a line." : "Choose a loaded chat model to start."}
+              rows={Math.min(8, Math.max(1, draft.split("\n").length))}
+              disabled={!selectedReady || thread === null}
             />
+            {running ? (
+              <button type="button" className="secondary" onClick={stop}>
+                Stop (Esc)
+              </button>
+            ) : (
+              <button type="button" onClick={() => send(draft)} disabled={!selectedReady || draft.trim() === ""}>
+                Send
+              </button>
+            )}
           </div>
-          <div>
-            <label htmlFor="temperature">Temperature</label>
-            <input
-              id="temperature"
-              type="number"
-              min={0}
-              max={2}
-              step={0.1}
-              value={temperature}
-              onChange={(event) => setTemperature(Number(event.target.value))}
-              disabled={busy}
-            />
-          </div>
-          <div>
-            <label htmlFor="top-p">Top-p</label>
-            <input
-              id="top-p"
-              type="number"
-              min={0.01}
-              max={1}
-              step={0.05}
-              value={topP}
-              onChange={(event) => setTopP(Number(event.target.value))}
-              disabled={busy}
-            />
-          </div>
-          <div>
-            <label htmlFor="top-k">Top-k</label>
-            <input
-              id="top-k"
-              type="number"
-              min={0}
-              max={1000}
-              value={topK}
-              onChange={(event) => setTopK(Number(event.target.value))}
-              disabled={busy}
-            />
-          </div>
-          <div>
-            <label htmlFor="seed">Seed (optional)</label>
-            <input
-              id="seed"
-              type="number"
-              min={0}
-              value={seed}
-              onChange={(event) => setSeed(event.target.value)}
-              disabled={busy}
-            />
-          </div>
-        </aside>
-      </div>
+        </footer>
+      </section>
     </div>
   );
 }

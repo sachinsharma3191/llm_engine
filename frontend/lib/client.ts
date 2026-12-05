@@ -11,6 +11,8 @@ import { SseParser } from "./sse";
 
 export interface GenerationParams {
   prompt: string;
+  /** Full conversation for chat models. When given, it is sent instead of the prompt alone. */
+  messages?: Array<{ role: "system" | "user" | "assistant"; content: string }>;
   model?: string;
   max_tokens: number;
   temperature: number;
@@ -79,9 +81,10 @@ export async function* streamEvents(body: ReadableStream<Uint8Array>): AsyncGene
 
 /** Build the request body for the endpoint: chat takes messages, completions takes a prompt. */
 export function requestBody(params: GenerationParams, chat: boolean): Record<string, unknown> {
-  const { prompt, ...rest } = params;
+  const { prompt, messages, ...rest } = params;
   const common = { ...rest, stream: true };
-  return chat ? { ...common, messages: [{ role: "user", content: prompt }] } : { ...common, prompt };
+  if (!chat) return { ...common, prompt };
+  return { ...common, messages: messages ?? [{ role: "user", content: prompt }] };
 }
 
 /** Longest silence we accept from a stream before giving up. The engine itself stops after 60 s. */
