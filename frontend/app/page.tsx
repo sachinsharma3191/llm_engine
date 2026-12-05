@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Markdown } from "@/components/Markdown";
 import { type CatalogModel, fetchCatalog, jobStatus, startJob } from "@/lib/catalog";
-import { generate } from "@/lib/client";
+import { endChat, generate } from "@/lib/client";
 import { CONTINUE_CHUNK, MAX_ROUNDS, estimateBudget } from "@/lib/budget";
 import { validateInputs } from "@/lib/validation";
 import {
@@ -48,9 +48,11 @@ export default function Page() {
   const threadsRef = useRef<Thread[]>([]);
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
-  const [runningId, setRunningId] = useState<string | null>(null);
-  const [runningThreadId, setRunningThreadId] = useState<string | null>(null);
-  const controller = useRef<AbortController | null>(null);
+  // Chats that are answering right now, each mapped to the message being written. Every
+  // chat runs on its own, so starting one never waits for another.
+  const [runs, setRuns] = useState<Record<string, string>>({});
+  // One abort controller per chat, so stopping one chat leaves the others running.
+  const controllers = useRef<Map<string, AbortController>>(new Map());
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [confirmingClear, setConfirmingClear] = useState(false);
@@ -137,7 +139,10 @@ export default function Page() {
   const selected = catalog.find((m) => m.id === model) ?? null;
   const selectedReady = selected !== null && selected.installed && selected.id === activeModelId && selected.chat;
   const thread = activeThread(threads, activeId);
-  const running = runningId !== null;
+  // "running" is the open chat. Everything that touches only that chat reads this.
+  const running = activeId !== null && runs[activeId] !== undefined;
+  // Model changes affect every chat, so they wait until no chat is answering.
+  const anyRunning = Object.keys(runs).length > 0;
 
   const useModel = useCallback(
     async (id: string) => {
@@ -178,9 +183,9 @@ export default function Page() {
       }
       const target = messageId;
       const abort = new AbortController();
-      controller.current = abort;
-      setRunningId(target);
-      setRunningThreadId(threadId);
+      controllers.current.set(threadId, abort);
+      const chatId = threadsRef.current.find((t) => t.id === threadId)?.chatId;
+      setRuns((prev) => ({ ...prev, [threadId]: target }));
       const lastUser = [...history].reverse().find((turn) => turn.role === "user")?.content ?? "";
       const firstBudget = estimateBudget(lastUser);
       let failure: string | null = null;
@@ -196,6 +201,7 @@ export default function Page() {
             {
               prompt: lastUser,
               messages: history,
+              chatId,
               // A continuation carries the text so far, so the model picks up mid-sentence.
               ...(continuing ? { continue_text: soFar } : {}),
               max_tokens: continuing ? CONTINUE_CHUNK : firstBudget,
@@ -237,9 +243,12 @@ export default function Page() {
           commit(setStatus(threadsRef.current, threadId, target, "error", message));
         }
       } finally {
-        if (controller.current === abort) controller.current = null;
-        setRunningId(null);
-        setRunningThreadId(null);
+        if (controllers.current.get(threadId) === abort) controllers.current.delete(threadId);
+        setRuns((prev) => {
+          const next = { ...prev };
+          delete next[threadId];
+          return next;
+        });
       }
     },
     [commit, temperature, model],
@@ -282,14 +291,20 @@ export default function Page() {
     [running, thread, selectedReady, commit, runAnswer],
   );
 
-  /** Saves a hand-edited reply. The text is kept as written, and later messages stay. */
+  /**
+   * Saves an edited prompt and asks again from it. The old answer and everything after the
+   * prompt are dropped, because they answered the old wording.
+   */
   const saveEdit = useCallback(() => {
-    if (editing === null || thread === null) return;
+    if (editing === null || thread === null || running) return;
     const text = editing.text.trim();
     if (text === "") return;
-    commit(setContent(threadsRef.current, thread.id, editing.id, text, "done"));
+    const edited = setContent(truncateAfter(threadsRef.current, thread.id, editing.id), thread.id, editing.id, text, "done");
+    commit(edited);
     setEditing(null);
-  }, [editing, thread, commit]);
+    const history = historyFor(activeThread(edited, thread.id) as Thread);
+    void runAnswer(thread.id, history);
+  }, [editing, thread, running, commit, runAnswer]);
 
   /** Continues a reply that stopped at the ceiling, in the same message, with no new turn. */
   const continueReply = useCallback(
@@ -306,9 +321,16 @@ export default function Page() {
     [running, thread, selectedReady, runAnswer],
   );
 
-  const stop = useCallback(() => {
-    controller.current?.abort();
+  /** Stops one chat, and only that chat: its requests are ended on the engine too. */
+  const stopChat = useCallback((id: string) => {
+    controllers.current.get(id)?.abort();
+    const chatId = threadsRef.current.find((t) => t.id === id)?.chatId;
+    if (chatId !== undefined) void endChat(chatId);
   }, []);
+
+  const stop = useCallback(() => {
+    if (activeId !== null) stopChat(activeId);
+  }, [activeId, stopChat]);
 
   useEffect(() => {
     if (!running) return;
@@ -329,7 +351,7 @@ export default function Page() {
 
   const deleteChat = useCallback(
     (id: string) => {
-      if (running && thread?.id === id) return;
+      if (runs[id] !== undefined) return;
       const remaining = removeThread(threadsRef.current, id);
       if (remaining.length === 0) {
         const fresh = createThread(model);
@@ -340,7 +362,7 @@ export default function Page() {
       commit(remaining);
       if (activeId === id) setActiveId(sortThreads(remaining)[0].id);
     },
-    [activeId, commit, model, running, thread],
+    [activeId, commit, model, runs, thread],
   );
 
   /** Empties the open chat. A reply still writing is stopped first, so nothing is added after the clear. */
@@ -448,7 +470,7 @@ export default function Page() {
                 className="thread-delete"
                 aria-label={`Delete chat: ${item.title}`}
                 onClick={() => deleteChat(item.id)}
-                disabled={running && item.id === activeId}
+                disabled={runs[item.id] !== undefined}
               >
                 ×
               </button>
@@ -478,7 +500,7 @@ export default function Page() {
               })}
             </select>
             {selected && selected.installed && selected.chat && selected.id !== activeModelId ? (
-              <button type="button" className="small-button" onClick={() => void useModel(selected.id)} disabled={loadingModel !== null || running}>
+              <button type="button" className="small-button" onClick={() => void useModel(selected.id)} disabled={loadingModel !== null || anyRunning}>
                 {loadingModel === selected.id ? "Loading…" : "Load"}
               </button>
             ) : null}
@@ -533,19 +555,21 @@ export default function Page() {
           </div>
         ) : null}
 
-        {running && runningThreadId !== null && runningThreadId !== activeId ? (
-          <div className="banner notice" role="status">
+        {Object.keys(runs)
+          .filter((id) => id !== activeId)
+          .map((id) => (
+          <div className="banner notice" role="status" key={id}>
             <span>
-              Answering in “{threads.find((t) => t.id === runningThreadId)?.title ?? "another chat"}”.
+              Answering in “{threads.find((t) => t.id === id)?.title ?? "another chat"}”.
             </span>
-            <button type="button" className="secondary small-button" onClick={() => setActiveId(runningThreadId)}>
+            <button type="button" className="secondary small-button" onClick={() => setActiveId(id)}>
               Open chat
             </button>
-            <button type="button" className="secondary small-button" onClick={stop}>
+            <button type="button" className="secondary small-button" onClick={() => stopChat(id)}>
               Stop
             </button>
           </div>
-        ) : null}
+          ))}
 
         <div className="messages-wrap">
         <div className="messages" aria-label="Conversation" ref={listRef} onScroll={onListScroll}>
@@ -567,30 +591,30 @@ export default function Page() {
             <article key={message.id} className={`msg msg-${message.role}`} data-status={message.status}>
               <div className="msg-role">{message.role === "user" ? "You" : "Assistant"}</div>
               <div className="msg-body">
-                {message.role === "user" ? (
+                {message.role === "user" && editing?.id === message.id ? (
+                  <div className="reply-editor">
+                    <textarea
+                      aria-label="Edit prompt"
+                      value={editing.text}
+                      onChange={(event) => setEditing({ id: message.id, text: event.target.value })}
+                      rows={Math.min(8, Math.max(2, editing.text.split("\n").length))}
+                    />
+                    <div className="reply-editor-actions">
+                      <button type="button" onClick={saveEdit} disabled={editing.text.trim() === ""}>
+                        Save and ask again
+                      </button>
+                      <button type="button" className="secondary" onClick={() => setEditing(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : message.role === "user" ? (
                   <div className="user-text">{message.content}</div>
                 ) : message.content === "" && message.status === "streaming" ? (
                   <div className="thinking" aria-label="Thinking">
                     <span />
                     <span />
                     <span />
-                  </div>
-                ) : editing?.id === message.id ? (
-                  <div className="reply-editor">
-                    <textarea
-                      aria-label="Edit reply"
-                      value={editing.text}
-                      onChange={(event) => setEditing({ id: message.id, text: event.target.value })}
-                      rows={Math.min(16, Math.max(4, editing.text.split("\n").length))}
-                    />
-                    <div className="reply-editor-actions">
-                      <button type="button" onClick={saveEdit} disabled={editing.text.trim() === ""}>
-                        Save
-                      </button>
-                      <button type="button" className="secondary" onClick={() => setEditing(null)}>
-                        Cancel
-                      </button>
-                    </div>
                   </div>
                 ) : (
                   <div className={message.status === "streaming" ? "assistant-text streaming" : "assistant-text"}>
@@ -622,7 +646,7 @@ export default function Page() {
                       {copiedId === message.id ? "Copied" : "Copy"}
                     </button>
                   ) : null}
-                  {message.role === "assistant" && message.content !== "" && message.status !== "streaming" && !running && editing?.id !== message.id ? (
+                  {message.role === "user" && !running && editing?.id !== message.id ? (
                     <button type="button" className="ghost small-button" onClick={() => setEditing({ id: message.id, text: message.content })}>
                       Edit
                     </button>

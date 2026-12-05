@@ -68,6 +68,7 @@ function mockApi(handlers: { models?: ModelFixture[]; chat?: (body: Record<strin
     const url = String(input);
     if (url === "/api/catalog") return jsonResponse(catalogFrom(handlers.models ?? [CHAT_MODEL]));
     if (url === "/api/chat") return handlers.chat ? handlers.chat(JSON.parse(String(init?.body)), init ?? {}) : sseFrames(["data: [DONE]\n\n"]);
+    if (url === "/api/chat/end") return jsonResponse({ chat_id: JSON.parse(String(init?.body)).chat_id, cancelled: 1 });
     throw new Error(`unexpected ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -198,30 +199,129 @@ describe("chat thread", () => {
     expect(document.querySelectorAll("article.msg-user")).toHaveLength(1);
   });
 
-  it("edits a reply by hand and keeps the edited text", async () => {
-    mockApi({ chat: () => sseFrames([delta("first draft"), "data: [DONE]\n\n"]) });
+  it("edits a prompt and asks again from it, dropping the old answer", async () => {
+    let call = 0;
+    const fetchMock = mockApi({
+      chat: () => {
+        call += 1;
+        return sseFrames([delta(call === 1 ? "answer to the first wording" : "answer to the new wording"), "data: [DONE]\n\n"]);
+      },
+    });
     await renderReady();
     typeAndSend("question");
-    await waitFor(() => expect(screen.getByText("first draft")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("answer to the first wording")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    fireEvent.change(screen.getByLabelText("Edit reply"), { target: { value: "my corrected answer" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(screen.getByText("my corrected answer")).toBeTruthy();
-    expect(screen.queryByText("first draft")).toBeNull();
-    // The edit is stored in the thread, so it survives a reload.
-    await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).toContain("my corrected answer"), { timeout: 2000 });
+    fireEvent.change(screen.getByLabelText("Edit prompt"), { target: { value: "a better question" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and ask again" }));
+    await waitFor(() => expect(screen.getByText("answer to the new wording")).toBeTruthy());
+    expect(screen.queryByText("answer to the first wording")).toBeNull();
+    expect(document.querySelectorAll("article.msg-user")).toHaveLength(1);
+    expect(document.querySelectorAll("article.msg-assistant")).toHaveLength(1);
+    const bodies = fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/chat").map((c) => JSON.parse(String(c[1]?.body)));
+    expect(bodies[1].messages).toEqual([{ role: "user", content: "a better question" }]);
+    await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).toContain("a better question"), { timeout: 2000 });
   });
 
-  it("cancels an edit without changing the reply", async () => {
+  it("cancels a prompt edit without changing the prompt or the answer", async () => {
     mockApi({ chat: () => sseFrames([delta("keep me"), "data: [DONE]\n\n"]) });
     await renderReady();
     typeAndSend("question");
     await waitFor(() => expect(screen.getByText("keep me")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    fireEvent.change(screen.getByLabelText("Edit reply"), { target: { value: "discard" } });
+    fireEvent.change(screen.getByLabelText("Edit prompt"), { target: { value: "discard" } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.querySelector("article.msg-user")?.textContent).toContain("question");
     expect(screen.getByText("keep me")).toBeTruthy();
     expect(screen.queryByText("discard")).toBeNull();
+  });
+
+  it("runs two chats at once: a new chat can send while another still answers, and stopping one leaves the other", async () => {
+    const aborts: string[] = [];
+    const fetchMock = mockApi({
+      chat: (body, init) => {
+        const text = String((body.messages as Array<{ content: string }>).at(-1)?.content);
+        const stream = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(encoder.encode(delta(`reply to ${text}`)));
+            init.signal?.addEventListener("abort", () => {
+              aborts.push(text);
+              c.error(new DOMException("aborted", "AbortError"));
+            });
+          },
+        });
+        return new Response(stream, { status: 200 });
+      },
+    });
+    await renderReady();
+    typeAndSend("alpha");
+    await waitFor(() => expect(screen.getByText("reply to alpha")).toBeTruthy());
+
+    // Another chat sends while alpha still answers.
+    fireEvent.click(screen.getByRole("button", { name: /New chat/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeTruthy());
+    typeAndSend("beta");
+    await waitFor(() => expect(screen.getByText("reply to beta")).toBeTruthy());
+    expect(fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/chat")).toHaveLength(2);
+    expect(aborts).toHaveLength(0);
+
+    // Stop alpha from the banner: beta keeps streaming.
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(aborts).toEqual(["alpha"]));
+    expect(screen.getByText("reply to beta")).toBeTruthy();
+    expect(aborts).not.toContain("beta");
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+  });
+
+  it("sends one chat id per chat, reused for every turn, and stops only the chat that is answering", async () => {
+    let aborted = false;
+    const fetchMock = mockApi({
+      chat: (_body, init) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(encoder.encode(delta("streaming")));
+            init.signal?.addEventListener("abort", () => {
+              aborted = true;
+              c.error(new DOMException("aborted", "AbortError"));
+            });
+          },
+        });
+        return new Response(body, { status: 200 });
+      },
+    });
+    await renderReady();
+    typeAndSend("first");
+    await waitFor(() => expect(screen.getByText("streaming")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Stop (Esc)" }));
+    await waitFor(() => expect(aborted).toBe(true));
+    const ended = fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/chat/end");
+    expect(ended).toHaveLength(1);
+    const chatIdOfFirst = JSON.parse(String(ended[0][1]?.body)).chat_id;
+    const sent = fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/chat").map((c) => JSON.parse(String(c[1]?.body)));
+    expect(sent[0].chat_id).toBe(chatIdOfFirst);
+
+    // Same chat, next question: same chat id.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeTruthy());
+    typeAndSend("second");
+    await waitFor(() => expect(fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/chat").length).toBe(2));
+    const again = fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/chat").map((c) => JSON.parse(String(c[1]?.body)));
+    expect(again[1].chat_id).toBe(chatIdOfFirst);
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeTruthy());
+
+    // A new chat gets its own id.
+    fireEvent.click(screen.getByRole("button", { name: /New chat/ }));
+    await waitFor(() => expect(screen.getByLabelText("Message")).toBeTruthy());
+    typeAndSend("third");
+    await waitFor(() => expect(fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/chat").length).toBe(3));
+    const third = fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/chat").map((c) => JSON.parse(String(c[1]?.body)))[2];
+    expect(third.chat_id).not.toBe(chatIdOfFirst);
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
   });
 
   it("clears the chat only after confirming, and Cancel keeps the messages", async () => {

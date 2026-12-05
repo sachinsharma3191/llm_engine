@@ -140,3 +140,24 @@ describe("in-place replies", () => {
     expect(next[0].messages[0]).toMatchObject({ id: a.messageId, content: "new", status: "done" });
   });
 });
+
+describe("chat ids", () => {
+  it("a new chat gets a chat id that later messages keep", async () => {
+    const { createThread, addMessage } = await import("@/lib/threads");
+    const first = createThread("m");
+    const second = createThread("m");
+    expect(first.chatId).not.toBe(second.chatId);
+    const added = addMessage([first], first.id, "user", "hello");
+    expect(added.threads[0].chatId).toBe(first.chatId);
+  });
+
+  it("chats saved before chat ids existed get one when loaded, and keep it", async () => {
+    const { loadThreads, STORAGE_KEY } = await import("@/lib/threads");
+    const saved = [{ id: "t1", title: "old", model: "m", messages: [], updatedAt: 1 }];
+    const storage = { getItem: () => JSON.stringify(saved), setItem: () => undefined };
+    const [loaded] = loadThreads(storage);
+    expect(typeof loaded.chatId).toBe("string");
+    expect(loaded.chatId.length).toBeGreaterThan(0);
+    expect(STORAGE_KEY).toBeTruthy();
+  });
+});

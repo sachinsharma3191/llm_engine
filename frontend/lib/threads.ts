@@ -20,6 +20,8 @@ export interface Message {
 
 export interface Thread {
   id: string;
+  /** Created once with the chat and sent with every request in it, so the engine can stop this chat alone. */
+  chatId: string;
   title: string;
   model: string;
   messages: Message[];
@@ -43,7 +45,7 @@ export function newId(): string {
 }
 
 export function createThread(model: string, now = Date.now()): Thread {
-  return { id: newId(), title: DEFAULT_TITLE, model, messages: [], updatedAt: now };
+  return { id: newId(), chatId: newId(), title: DEFAULT_TITLE, model, messages: [], updatedAt: now };
 }
 
 export function titleFrom(text: string): string {
@@ -176,6 +178,8 @@ export function loadThreads(storage: StorageLike | null | undefined): Thread[] {
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(isThread).map((thread) => ({
       ...thread,
+      // Chats saved before chat ids existed get one now, and keep it from then on.
+      chatId: typeof thread.chatId === "string" && thread.chatId !== "" ? thread.chatId : newId(),
       // A reload cannot resume a stream: anything still marked streaming is finished as cancelled.
       messages: thread.messages.map((m) => (m.status === "streaming" ? { ...m, status: "cancelled" as const } : m)),
     }));

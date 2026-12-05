@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiClientError, generate, listModels, requestBody, streamEvents } from "@/lib/client";
+import { ApiClientError, endChat, generate, listModels, requestBody, streamEvents } from "@/lib/client";
 import { type Fixture, startFixture } from "./fixture-server";
 
 let fixture: Fixture | undefined;
@@ -163,6 +163,31 @@ describe("generate watchdog", () => {
       },
     );
     expect(texts).toEqual(["a", "b"]);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("chat ids", () => {
+  it("sends the chat id with a chat request and never with a completion", () => {
+    const params = { prompt: "hi", chatId: "chat-1", max_tokens: 4, temperature: 0, top_p: 1, top_k: 0 };
+    expect(requestBody(params, true).chat_id).toBe("chat-1");
+    expect("chat_id" in requestBody(params, false)).toBe(false);
+  });
+
+  it("endChat posts the chat id and reports how many requests were cancelled", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ chat_id: "chat-1", cancelled: 2 }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await endChat("chat-1")).toBe(2);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/chat/end");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ chat_id: "chat-1" });
+    vi.unstubAllGlobals();
+  });
+
+  it("endChat is best effort and never throws", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw new TypeError("network down");
+    }));
+    expect(await endChat("chat-1")).toBe(0);
     vi.unstubAllGlobals();
   });
 });

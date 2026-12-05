@@ -15,6 +15,8 @@ export interface GenerationParams {
   messages?: Array<{ role: "system" | "user" | "assistant"; content: string }>;
   /** Text the reply already has. Chat only: the model continues it from where it stopped. */
   continue_text?: string;
+  /** Identifies the chat session. Chat only: lets chatEnd stop this chat and no other. */
+  chatId?: string;
   model?: string;
   max_tokens: number;
   temperature: number;
@@ -36,6 +38,7 @@ export class ApiClientError extends Error {
 export const COMPLETIONS_PATH = "/api/completions";
 export const CHAT_PATH = "/api/chat";
 export const MODELS_PATH = "/api/models";
+export const CHAT_END_PATH = "/api/chat/end";
 
 export interface ModelInfo {
   id: string;
@@ -83,10 +86,34 @@ export async function* streamEvents(body: ReadableStream<Uint8Array>): AsyncGene
 
 /** Build the request body for the endpoint: chat takes messages, completions takes a prompt. */
 export function requestBody(params: GenerationParams, chat: boolean): Record<string, unknown> {
-  const { prompt, messages, ...rest } = params;
+  const { prompt, messages, chatId, ...rest } = params;
   const common = { ...rest, stream: true };
   if (!chat) return { ...common, prompt };
-  return { ...common, messages: messages ?? [{ role: "user", content: prompt }] };
+  return {
+    ...common,
+    messages: messages ?? [{ role: "user", content: prompt }],
+    ...(chatId !== undefined ? { chat_id: chatId } : {}),
+  };
+}
+
+/**
+ * Asks the engine to stop one chat's requests. Best effort: the browser has already
+ * closed its own stream, so a failure here only means the engine finishes on its own.
+ * Resolves to the number of requests the engine cancelled.
+ */
+export async function endChat(chatId: string, url: string = CHAT_END_PATH): Promise<number> {
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId }),
+    });
+    if (!response.ok) return 0;
+    const body = (await response.json()) as { cancelled?: number };
+    return typeof body.cancelled === "number" ? body.cancelled : 0;
+  } catch {
+    return 0;
+  }
 }
 
 /** Longest silence we accept from a stream before giving up. The engine itself stops after 60 s. */
