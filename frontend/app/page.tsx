@@ -299,6 +299,12 @@ export default function Page() {
     if (editing === null || thread === null || running) return;
     const text = editing.text.trim();
     if (text === "") return;
+    const original = threadsRef.current.find((t) => t.id === thread.id)?.messages.find((m) => m.id === editing.id);
+    if (original !== undefined && original.content === text) {
+      // Nothing changed: leave edit mode without asking again.
+      setEditing(null);
+      return;
+    }
     const edited = setContent(truncateAfter(threadsRef.current, thread.id, editing.id), thread.id, editing.id, text, "done");
     commit(edited);
     setEditing(null);

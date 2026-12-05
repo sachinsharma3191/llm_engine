@@ -222,6 +222,18 @@ describe("chat thread", () => {
     await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).toContain("a better question"), { timeout: 2000 });
   });
 
+  it("saving an unchanged prompt just leaves edit mode and asks nothing again", async () => {
+    const fetchMock = mockApi({ chat: () => sseFrames([delta("same answer"), "data: [DONE]\n\n"]) });
+    await renderReady();
+    typeAndSend("question");
+    await waitFor(() => expect(screen.getByText("same answer")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save and ask again" }));
+    expect(screen.queryByLabelText("Edit prompt")).toBeNull();
+    expect(screen.getByText("same answer")).toBeTruthy();
+    expect(fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/chat")).toHaveLength(1);
+  });
+
   it("cancels a prompt edit without changing the prompt or the answer", async () => {
     mockApi({ chat: () => sseFrames([delta("keep me"), "data: [DONE]\n\n"]) });
     await renderReady();
