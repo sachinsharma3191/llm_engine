@@ -14,7 +14,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.12.22"
-      - run: uv sync --locked --extra serving
+      # learning-lab is a separate extra: its tests import pydantic-settings, which serving does not pull in.
+      - run: uv sync --locked --extra serving --extra learning-lab
       - name: Offline unit, integration and end-to-end suites
         env:
           HF_HUB_OFFLINE: "1"
