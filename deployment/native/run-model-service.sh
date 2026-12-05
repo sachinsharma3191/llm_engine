@@ -4,6 +4,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+# Shared secrets (admin token, state DB password) live in the compose .env file.
+if [ -f deployment/docker/.env ]; then
+  set -a
+  . deployment/docker/.env
+  set +a
+fi
+
 export ENGINE_MODEL_ID="${ENGINE_MODEL_ID:-Qwen/Qwen2.5-0.5B}"
 export ENGINE_DEVICE="${ENGINE_DEVICE:-}"            # empty: auto-detect (mps on Apple Silicon)
 export ENGINE_DTYPE="${ENGINE_DTYPE:-float32}"
