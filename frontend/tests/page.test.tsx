@@ -244,4 +244,66 @@ describe("chat thread", () => {
       { role: "user", content: "Continue from exactly where you stopped." },
     ]);
   });
+  it("keeps the picker, settings and other chats usable while an answer streams", async () => {
+    mockApi({
+      chat: (_body, init) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(encoder.encode(delta("still going")));
+            init.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+          },
+        });
+        return new Response(body, { status: 200 });
+      },
+    });
+    await renderReady();
+    typeAndSend("long question");
+    await waitFor(() => expect(screen.getByText("still going")).toBeTruthy());
+    expect((screen.getByLabelText("Model") as HTMLSelectElement).disabled).toBe(false);
+    expect((screen.getByLabelText("Max tokens") as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /Delete chat/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /New chat/ }));
+    await waitFor(() => expect(screen.getByText(/Answering in/)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
+    await waitFor(() => expect(screen.getByText("still going")).toBeTruthy());
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+  });
+
+  it("does not pull the reader back to the bottom after scrolling up", async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    let push!: (text: string) => void;
+    mockApi({
+      chat: (_body, init) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            push = (text) => c.enqueue(encoder.encode(delta(text)));
+            push("one ");
+            init.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+          },
+        });
+        return new Response(body, { status: 200 });
+      },
+    });
+    await renderReady();
+    typeAndSend("scroll test");
+    await waitFor(() => expect(screen.getByText("one")).toBeTruthy());
+    const list = screen.getByLabelText("Conversation");
+    Object.defineProperty(list, "scrollHeight", { configurable: true, value: 2000 });
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 400 });
+    list.scrollTop = 0;
+    fireEvent.scroll(list);
+    scrollIntoView.mockClear();
+    await act(async () => {
+      push("two ");
+    });
+    await waitFor(() => expect(screen.getByText(/one two/)).toBeTruthy());
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /Latest/ })).toBeTruthy();
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+  });
 });

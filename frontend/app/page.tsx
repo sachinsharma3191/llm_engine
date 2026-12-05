@@ -48,6 +48,7 @@ export default function Page() {
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [runningThreadId, setRunningThreadId] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -168,6 +169,7 @@ export default function Page() {
       const abort = new AbortController();
       controller.current = abort;
       setRunningId(messageId);
+      setRunningThreadId(threadId);
       let failure: string | null = null;
       let finishReason: string | null = null;
       const lastUser = [...history].reverse().find((turn) => turn.role === "user")?.content ?? "";
@@ -215,6 +217,7 @@ export default function Page() {
       } finally {
         if (controller.current === abort) controller.current = null;
         setRunningId(null);
+        setRunningThreadId(null);
       }
     },
     [commit, maxTokens, temperature, model],
@@ -231,6 +234,7 @@ export default function Page() {
       }
       setNotice(null);
       setDraft("");
+      followRef.current = true;
       const added = addMessage(threadsRef.current, thread.id, "user", trimmed);
       commit(added.threads);
       const history = historyFor(activeThread(threadsRef.current, thread.id) as Thread);
@@ -310,13 +314,38 @@ export default function Page() {
     }
   };
 
-  // Keep the newest message in view while an answer streams.
+  // Follow the reply only while the reader is at the bottom. Scrolling up stops the
+  // follow, so the page can be read while an answer streams.
+  const listRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const followRef = useRef(true);
+  const [behind, setBehind] = useState(false);
   const messageCount = thread?.messages.length ?? 0;
   const lastContent = thread?.messages[messageCount - 1]?.content ?? "";
-  useEffect(() => {
+
+  const onListScroll = () => {
+    const list = listRef.current;
+    if (!list) return;
+    const distance = list.scrollHeight - list.scrollTop - list.clientHeight;
+    followRef.current = distance < 80;
+    setBehind(!followRef.current);
+  };
+
+  const jumpToLatest = () => {
+    followRef.current = true;
+    setBehind(false);
     endRef.current?.scrollIntoView?.({ block: "end" });
+  };
+
+  useEffect(() => {
+    if (followRef.current) endRef.current?.scrollIntoView?.({ block: "end" });
   }, [messageCount, lastContent]);
+
+  // A new chat, or a message the reader just sent, always starts at the bottom.
+  useEffect(() => {
+    followRef.current = true;
+    setBehind(false);
+  }, [activeId]);
 
   const onComposerKey = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -387,7 +416,7 @@ export default function Page() {
         <header className="chat-top">
           <div className="model-picker">
             <label htmlFor="model">Model</label>
-            <select id="model" value={model} onChange={(event) => setModel(event.target.value)} disabled={running || catalog.length === 0}>
+            <select id="model" value={model} onChange={(event) => setModel(event.target.value)} disabled={catalog.length === 0}>
               {catalog.length === 0 ? <option value="">{modelsLoading ? "loading…" : "unavailable"}</option> : null}
               {catalog.map((info) => {
                 const tag = info.id === activeModelId ? "loaded" : info.installed ? "downloaded" : "not downloaded";
@@ -415,11 +444,11 @@ export default function Page() {
               <div className="settings-body">
                 <div>
                   <label htmlFor="max-tokens">Max tokens</label>
-                  <input id="max-tokens" type="number" min={1} max={1024} value={maxTokens} onChange={(event) => setMaxTokens(Number(event.target.value))} disabled={running} />
+                  <input id="max-tokens" type="number" min={1} max={1024} value={maxTokens} onChange={(event) => setMaxTokens(Number(event.target.value))} />
                 </div>
                 <div>
                   <label htmlFor="temperature">Temperature</label>
-                  <input id="temperature" type="number" min={0} max={2} step={0.1} value={temperature} onChange={(event) => setTemperature(Number(event.target.value))} disabled={running} />
+                  <input id="temperature" type="number" min={0} max={2} step={0.1} value={temperature} onChange={(event) => setTemperature(Number(event.target.value))} />
                 </div>
               </div>
             </details>
@@ -440,7 +469,19 @@ export default function Page() {
           </div>
         ) : null}
 
-        <div className="messages" aria-label="Conversation">
+        {running && runningThreadId !== null && runningThreadId !== activeId ? (
+          <div className="banner notice" role="status">
+            <span>
+              Answering in “{threads.find((t) => t.id === runningThreadId)?.title ?? "another chat"}”.
+            </span>
+            <button type="button" className="secondary small-button" onClick={() => setActiveId(runningThreadId)}>
+              Open chat
+            </button>
+          </div>
+        ) : null}
+
+        <div className="messages-wrap">
+        <div className="messages" aria-label="Conversation" ref={listRef} onScroll={onListScroll}>
           {thread && thread.messages.length === 0 ? (
             <div className="empty-state">
               <h1>What would you like to explore?</h1>
@@ -507,6 +548,12 @@ export default function Page() {
             </article>
           ))}
           <div ref={endRef} />
+        </div>
+        {behind ? (
+          <button type="button" className="jump-latest secondary small-button" onClick={jumpToLatest}>
+            ↓ Latest
+          </button>
+        ) : null}
         </div>
 
         <footer className="composer">
