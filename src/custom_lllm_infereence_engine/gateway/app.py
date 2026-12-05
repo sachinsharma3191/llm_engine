@@ -133,6 +133,10 @@ def create_gateway(upstream: str, *, timeout_seconds: float = 600.0) -> FastAPI:
     async def chat(request: Request):
         return await relay_stream(request, "/v1/chat/completions")
 
+    @app.post("/v1/chat/end")
+    async def chat_end(request: Request):
+        return await relay_stream(request, "/v1/chat/end")
+
     @app.post("/admin/models/{action}")
     async def admin_models(action: str, request: Request):
         return await send_json("POST", f"/admin/models/{action}", request)

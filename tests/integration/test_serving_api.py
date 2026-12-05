@@ -496,6 +496,61 @@ class TestSilentEngine:
         assert "no progress" in payload["message"]
 
 
+class TestChatEnd:
+
+    def _templated(self, tokenizer):
+        templated = TokenizerManager(TokenizerConfig(tokenizer.config.model_id, local_files_only=True))
+        templated.tokenizer.chat_template = (
+            "{% for m in messages %}[{{ m['role'] }}]{{ m['content'] }}{% endfor %}"
+            "{% if add_generation_prompt %}[assistant]{% endif %}"
+        )
+        return templated
+
+    def test_ending_one_chat_stops_only_that_chat(self, tokenizer):
+        app = create_app(
+            settings(system_prompt=""),
+            builder=make_builder(self._templated(tokenizer), step_delay=0.05),
+        )
+        server = ServerThread(app)
+        message = [{"role": "user", "content": "hi"}]
+        try:
+            with httpx.Client(base_url=server.base, timeout=30) as http:
+                with http.stream(
+                    "POST", "/v1/chat/completions",
+                    json={"messages": message, "max_tokens": 30, "stream": True, "chat_id": "alpha"},
+                ) as alpha, http.stream(
+                    "POST", "/v1/chat/completions",
+                    json={"messages": message, "max_tokens": 10, "stream": True, "chat_id": "beta"},
+                ) as beta:
+                    assert alpha.status_code == 200, alpha.read()
+                    assert beta.status_code == 200, beta.read()
+                    alpha_lines = alpha.iter_lines()
+                    beta_lines = beta.iter_lines()
+                    next(alpha_lines)
+                    next(beta_lines)
+                    ended = http.post("/v1/chat/end", json={"chat_id": "alpha"}).json()
+                    assert ended == {"chat_id": "alpha", "cancelled": 1}
+                    alpha_rest = [line for line in alpha_lines if line]
+                    beta_rest = [line for line in beta_lines if line]
+            # Alpha was cut short; beta carried on to its own finish.
+            assert alpha_rest[-1] == "data: [DONE]"
+            assert sum('"content"' in line for line in alpha_rest) < 29
+            assert beta_rest[-1] == "data: [DONE]"
+            assert not any(line == "event: error" for line in beta_rest)
+            assert any('"finish_reason": "length"' in line for line in beta_rest)
+        finally:
+            server.stop()
+
+    def test_an_unknown_chat_cancels_nothing_and_a_bad_id_is_refused(self, tokenizer):
+        app = create_app(settings(system_prompt=""), builder=make_builder(self._templated(tokenizer)))
+        with TestClient(app) as test_client:
+            wait_until_ready(test_client)
+            assert test_client.post("/v1/chat/end", json={"chat_id": "nobody"}).json()["cancelled"] == 0
+            refused = test_client.post("/v1/chat/end", json={"chat_id": "bad id!"})
+            assert refused.status_code == 400
+            assert refused.json()["error"]["type"] == "invalid_request"
+
+
 class TestContinuationAndCeiling:
 
     def test_continue_text_is_part_of_the_prompt_and_the_reply_carries_on(self, tokenizer):

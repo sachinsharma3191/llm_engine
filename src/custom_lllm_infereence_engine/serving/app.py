@@ -33,7 +33,7 @@ from custom_lllm_infereence_engine.engine.scheduler import QueueFullError
 from custom_lllm_infereence_engine.reliability import NotAcceptingError
 
 from .runtime import EngineRuntime, ServiceBundle
-from .schemas import ChatCompletionRequest, CompletionRequest
+from .schemas import ChatCompletionRequest, ChatEndRequest, CompletionRequest
 from .settings import ServingSettings
 
 FINISH_REASONS = {
@@ -96,6 +96,19 @@ def create_app(
         "startup_error": None,
         "switching": False,
     }
+
+    # Requests in flight, grouped by the chat they belong to. chat_end cancels one chat's group.
+    active_chats: dict[str, set[str]] = {}
+
+    def _forget(chat_id: str | None, req_id: str) -> None:
+        if chat_id is None:
+            return
+        ids = active_chats.get(chat_id)
+        if ids is None:
+            return
+        ids.discard(req_id)
+        if not ids:
+            active_chats.pop(chat_id, None)
 
     async def load() -> None:
         """Build the engine in the background so health endpoints answer while it loads."""
@@ -420,6 +433,9 @@ def create_app(
         except BaseException:
             semaphore.release()
             raise
+        chat_id = getattr(body, "chat_id", None)
+        if chat_id is not None:
+            active_chats.setdefault(chat_id, set()).add(req.request_id)
         return req.request_id, stream, current
 
     @app.post("/v1/completions")
@@ -439,6 +455,7 @@ def create_app(
                     stream,
                     req_id,
                     current,
+                    getattr(body, "chat_id", None),
                 ),
                 media_type="text/event-stream",
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
@@ -468,6 +485,7 @@ def create_app(
         finally:
             if not finished:
                 current.cancel_nowait(req_id)  # the client went away mid-request
+            _forget(getattr(body, "chat_id", None), req_id)
             semaphore.release()
         if reason is FinishReason.FAILED:
             raise ApiError(500, "engine_error", error or "generation failed")
@@ -495,7 +513,7 @@ def create_app(
             },
         }
 
-    async def _release_after(events, semaphore, stream, req_id, current):
+    async def _release_after(events, semaphore, stream, req_id, current, chat_id=None):
         """Own the concurrency slot for the stream's life. Any early end cancels the request.
 
         Cancellation here is fire-and-forget: this runs while the connection is
@@ -507,6 +525,7 @@ def create_app(
         finally:
             if not stream.finished:
                 current.cancel_nowait(req_id)
+            _forget(chat_id, req_id)
             semaphore.release()
 
     async def _sse(request, stream, req_id, current, kind, created, model_id):
@@ -610,5 +629,17 @@ def create_app(
         if body.continue_text:
             text += body.continue_text
         return await _respond(request, body, text, "chat.completion")
+
+    @app.post("/v1/chat/end")
+    async def chat_end(body: ChatEndRequest):
+        """Stop every request of one chat. Other chats are not touched."""
+        req_ids = active_chats.pop(body.chat_id, set())
+        current = state["runtime"]
+        cancelled = 0
+        if current is not None:
+            for req_id in req_ids:
+                if await current.cancel(req_id):
+                    cancelled += 1
+        return {"chat_id": body.chat_id, "cancelled": cancelled}
 
     return app
