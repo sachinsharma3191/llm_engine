@@ -81,7 +81,7 @@ describe("Models page", () => {
     });
     render(<ModelsPage />);
     await screen.findByText("10%");
-    const loadButtons = screen.getAllByRole("button", { name: "Load" }) as HTMLButtonElement[];
+    const loadButtons = within(screen.getByRole("table")).getAllByRole("button", { name: "Load" }) as HTMLButtonElement[];
     expect(loadButtons).toHaveLength(1);
     expect(loadButtons[0].disabled).toBe(false);
   });
