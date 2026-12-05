@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ApiClientError, type GenerationParams, generate, listModels, type ModelInfo } from "@/lib/client";
+import { ApiClientError, type GenerationParams, generate } from "@/lib/client";
+import { type CatalogModel, fetchCatalog, jobStatus, startJob } from "@/lib/catalog";
 import { generationReducer, initialState, isBusy, type Status } from "@/lib/generation-state";
 import { validateInputs } from "@/lib/validation";
 
@@ -32,9 +33,12 @@ export default function Page() {
   const [state, dispatch] = useReducer(generationReducer, initialState);
   const [prompt, setPrompt] = useState("");
   const [model, setModel] = useState("");
-  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [catalog, setCatalog] = useState<CatalogModel[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelError, setModelError] = useState<string | null>(null);
+  const [loadingModel, setLoadingModel] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [maxTokens, setMaxTokens] = useState(64);
   const [temperature, setTemperature] = useState(0);
   const [topP, setTopP] = useState(1);
@@ -46,16 +50,20 @@ export default function Page() {
   const busy = isBusy(state.status);
 
   // Retries a few times with backoff, so a model service still starting does not
-  // leave the page stuck on "unavailable".
+  // leave the page stuck on "unavailable". The catalog says which models are downloaded.
   const loadModels = useCallback(async () => {
     setModelsLoading(true);
     setModelError(null);
     let lastError = "could not load models";
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const ids = await listModels();
-        setModels(ids);
-        setModel((current) => (ids.some((info) => info.id === current) ? current : (ids[0]?.id ?? "")));
+        const data = await fetchCatalog();
+        setCatalog(data.models);
+        setActiveId(data.active);
+        setModel((current) => {
+          if (data.models.some((m) => m.id === current)) return current;
+          return data.active ?? data.models.find((m) => m.installed)?.id ?? data.models[0]?.id ?? "";
+        });
         setModelsLoading(false);
         return;
       } catch (error) {
@@ -69,7 +77,37 @@ export default function Page() {
 
   useEffect(() => {
     void loadModels();
+    // Downloads happen on the Models page; refresh the list when the user returns here.
+    const onFocus = () => void loadModels();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, [loadModels]);
+
+  const selected = catalog.find((m) => m.id === model) ?? null;
+  const selectedReady = selected !== null && selected.installed && selected.id === activeId;
+
+  // Loads a downloaded model into the engine and waits for the job to finish.
+  const useModel = useCallback(
+    async (id: string) => {
+      setLoadingModel(id);
+      setLoadError(null);
+      try {
+        const jobId = await startJob("load", id);
+        for (let poll = 0; poll < 600; poll++) {
+          await sleep(1000);
+          const job = await jobStatus(jobId);
+          if (job.status === "failed") throw new Error(job.error ?? "the model could not be loaded");
+          if (job.status === "done") break;
+        }
+        await loadModels();
+      } catch (error) {
+        setLoadError(error instanceof Error ? error.message : "the model could not be loaded");
+      } finally {
+        setLoadingModel(null);
+      }
+    },
+    [loadModels],
+  );
 
   const cancel = useCallback(() => {
     if (controller.current) {
@@ -89,7 +127,7 @@ export default function Page() {
     return () => window.removeEventListener("keydown", onKey);
   }, [busy, cancel]);
 
-  const chat = models.find((m) => m.id === model)?.chatTemplate === true;
+  const chat = selected?.chat === true;
   const problem = validateInputs({ prompt, maxTokens, temperature, topP, topK, seed });
 
   const submit = useCallback(async () => {
@@ -169,7 +207,7 @@ export default function Page() {
   };
 
   const emptyFinish = state.status === "done" && state.text === "";
-  const generateDisabled = busy || problem !== null || modelsLoading || models.length === 0;
+  const generateDisabled = busy || problem !== null || modelsLoading || !selectedReady;
 
   return (
     <div className="console">
@@ -258,15 +296,19 @@ export default function Page() {
               id="model"
               value={model}
               onChange={(event) => setModel(event.target.value)}
-              disabled={busy || models.length === 0}
+              disabled={busy || catalog.length === 0}
             >
-              {models.length === 0 ? <option value="">{modelsLoading ? "loading…" : "unavailable"}</option> : null}
-              {models.map((info) => (
-                <option key={info.id} value={info.id}>
-                  {info.id}
-                  {info.chatTemplate ? " (chat)" : ""}
-                </option>
-              ))}
+              {catalog.length === 0 ? <option value="">{modelsLoading ? "loading…" : "unavailable"}</option> : null}
+              {catalog.map((info) => {
+                const ready = info.installed;
+                const tag = info.id === activeId ? "loaded" : ready ? "downloaded" : "not downloaded";
+                return (
+                  <option key={info.id} value={info.id} disabled={!ready}>
+                    {info.id}
+                    {info.chat ? " (chat)" : ""} · {tag}
+                  </option>
+                );
+              })}
             </select>
             {modelError ? (
               <div className="error" role="alert">
@@ -274,6 +316,31 @@ export default function Page() {
                 <button type="button" className="secondary small-button" onClick={() => void loadModels()}>
                   Retry
                 </button>
+              </div>
+            ) : null}
+            {selected ? (
+              <div className="model-hint" data-state={selectedReady ? "ready" : selected.installed ? "downloaded" : "missing"}>
+                {selectedReady ? (
+                  <span>Ready. This model is loaded and answering requests.</span>
+                ) : selected.installed ? (
+                  <>
+                    <span>Downloaded, but not loaded. Load it to use it (a few seconds).</span>
+                    <button
+                      type="button"
+                      className="small-button"
+                      onClick={() => void useModel(selected.id)}
+                      disabled={loadingModel !== null || busy}
+                    >
+                      {loadingModel === selected.id ? "Loading…" : "Load this model"}
+                    </button>
+                  </>
+                ) : (
+                  <span>
+                    Not downloaded. Download {selected.params_billion} B parameters first on the{" "}
+                    <Link href="/models">Models page</Link>.
+                  </span>
+                )}
+                {loadError ? <div className="error" role="alert">{loadError}</div> : null}
               </div>
             ) : null}
           </div>

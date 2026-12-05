@@ -32,10 +32,38 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mockFetch(handlers: { models?: unknown; completions: (init: RequestInit) => Promise<Response> | Response }) {
+interface ModelFixture {
+  id: string;
+  chat?: boolean;
+  chat_template?: boolean;
+  installed?: boolean;
+}
+
+/** The catalog the console reads: the first model is the loaded one. */
+function catalogFrom(list: ModelFixture[]) {
+  return {
+    active: list[0]?.id ?? null,
+    loading: null,
+    last_error: null,
+    models: list.map((m, index) => ({
+      id: m.id,
+      architecture: "llama",
+      params_billion: 0.5,
+      chat: m.chat ?? m.chat_template === true,
+      gated: false,
+      tested: true,
+      note: "",
+      installed: m.installed ?? true,
+      active: index === 0,
+      download: null,
+    })),
+  };
+}
+
+function mockFetch(handlers: { models?: ModelFixture[]; completions: (init: RequestInit) => Promise<Response> | Response }) {
   vi.mocked(fetch).mockImplementation(async (input, init) => {
     const url = String(input);
-    if (url.endsWith("/api/models")) return jsonResponse(handlers.models ?? { data: [{ id: "m1" }] });
+    if (url.endsWith("/api/catalog")) return jsonResponse(catalogFrom(handlers.models ?? [{ id: "m1" }]));
     if (url.endsWith("/api/completions")) return handlers.completions(init ?? {});
     throw new Error(`unexpected ${url}`);
   });
@@ -43,7 +71,7 @@ function mockFetch(handlers: { models?: unknown; completions: (init: RequestInit
 
 async function renderPage() {
   render(<Page />);
-  await waitFor(() => expect(screen.getByRole("option", { name: "m1" })).toBeTruthy());
+  await waitFor(() => expect(screen.getByRole("option", { name: /^m1/ })).toBeTruthy());
 }
 
 describe("Page", () => {
@@ -56,7 +84,7 @@ describe("Page", () => {
   it("uses the chat endpoint for models that ship a chat template", async () => {
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "chatty", chat_template: true }] });
+      if (url.endsWith("/api/catalog")) return jsonResponse(catalogFrom([{ id: "chatty", chat_template: true }]));
       if (url.endsWith("/api/chat")) return sseFrames([chunk("ok", "stop"), "data: [DONE]\n\n"]);
       throw new Error(`unexpected ${url} ${String(init?.method)}`);
     });
@@ -158,3 +186,56 @@ describe("Page", () => {
     expect(screen.getByLabelText("Output").querySelector("img")).toBeNull();
   });
 });
+
+describe("Model dropdown", () => {
+  it("lists every catalog model, marking downloads and disabling the ones not downloaded", async () => {
+    mockFetch({
+      models: [
+        { id: "loaded/model" },
+        { id: "ready/model", installed: true },
+        { id: "missing/model", installed: false },
+      ],
+      completions: () => sseFrames([]),
+    });
+    render(<Page />);
+    await waitFor(() => expect(screen.getByRole("option", { name: /missing\/model/ })).toBeTruthy());
+    const missing = screen.getByRole("option", { name: /missing\/model/ }) as HTMLOptionElement;
+    expect(missing.disabled).toBe(true);
+    expect(missing.textContent).toContain("not downloaded");
+    expect((screen.getByRole("option", { name: /ready\/model/ }) as HTMLOptionElement).disabled).toBe(false);
+    expect((screen.getByRole("option", { name: /loaded\/model/ }) as HTMLOptionElement).textContent).toContain("loaded");
+  });
+
+  it("explains a model that is not downloaded and keeps Generate off", async () => {
+    mockFetch({ models: [{ id: "loaded/model" }, { id: "missing/model", installed: false }], completions: () => sseFrames([]) });
+    render(<Page />);
+    await waitFor(() => expect(screen.getByRole("option", { name: /^loaded\/model/ })).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Model"), { target: { value: "missing/model" } });
+    expect(screen.getByText(/Not downloaded/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "hi" } });
+    expect((screen.getByRole("button", { name: "Generate" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("loads a downloaded model that is not active before generating", async () => {
+    let jobPolls = 0;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/catalog")) {
+        return jsonResponse(catalogFrom([{ id: "loaded/model" }, { id: "other/model", installed: true }]));
+      }
+      if (url === "/api/admin/load" && init?.method === "POST") return jsonResponse({ job_id: "a".repeat(32) }, 202);
+      if (url.startsWith("/api/jobs/")) {
+        jobPolls += 1;
+        return jsonResponse({ job_id: "a".repeat(32), kind: "load", model_id: "other/model", status: "done", error: null });
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    render(<Page />);
+    await waitFor(() => expect(screen.getByRole("option", { name: /^loaded\/model/ })).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Model"), { target: { value: "other/model" } });
+    expect((screen.getByRole("button", { name: "Generate" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Load this model" }));
+    await waitFor(() => expect(jobPolls).toBeGreaterThan(0), { timeout: 4000 });
+  });
+});
+

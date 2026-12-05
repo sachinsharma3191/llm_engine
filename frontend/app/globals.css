@@ -434,3 +434,28 @@ table.jobs {
     animation: none;
   }
 }
+
+.model-hint {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.model-hint[data-state="ready"] {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.model-hint[data-state="downloaded"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.model-hint button {
+  justify-self: start;
+}
