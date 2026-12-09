@@ -30,3 +30,70 @@ groups:
         labels: {severity: page}
         annotations:
           summary: Generation is failing permanently at more than 0.05 per second.
+
+      - alert: EngineBreakerOpen
+        expr: engine_breaker_state{state="open"} == 1
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: The engine circuit breaker is open and refusing new work after repeated failures.
+
+  # SLO burn rates. Targets must match reliability.slo.SLOPolicy defaults: availability 99%
+  # (allowed bad fraction 0.01) and latency 95% within 1 second (allowed 0.05). A test checks
+  # that these constants and the latency bucket "1" stay in step with the code.
+  - name: engine-slo
+    rules:
+      - record: engine:availability_burn:5m
+        expr: (sum(increase(engine_requests_total{outcome=~"failed|timeout"}[5m])) / sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[5m]))) / 0.01
+      - record: engine:availability_burn:30m
+        expr: (sum(increase(engine_requests_total{outcome=~"failed|timeout"}[30m])) / sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[30m]))) / 0.01
+      - record: engine:availability_burn:1h
+        expr: (sum(increase(engine_requests_total{outcome=~"failed|timeout"}[1h])) / sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[1h]))) / 0.01
+      - record: engine:availability_burn:6h
+        expr: (sum(increase(engine_requests_total{outcome=~"failed|timeout"}[6h])) / sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[6h]))) / 0.01
+      - record: engine:eligible:1h
+        expr: sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[1h]))
+      - record: engine:eligible:6h
+        expr: sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[6h]))
+      - record: engine:latency_burn:5m
+        expr: (1 - sum(increase(engine_request_seconds_bucket{outcome="completed",le="1"}[5m])) / sum(increase(engine_request_seconds_count{outcome="completed"}[5m]))) / 0.05
+      - record: engine:latency_burn:30m
+        expr: (1 - sum(increase(engine_request_seconds_bucket{outcome="completed",le="1"}[30m])) / sum(increase(engine_request_seconds_count{outcome="completed"}[30m]))) / 0.05
+      - record: engine:latency_burn:1h
+        expr: (1 - sum(increase(engine_request_seconds_bucket{outcome="completed",le="1"}[1h])) / sum(increase(engine_request_seconds_count{outcome="completed"}[1h]))) / 0.05
+      - record: engine:latency_burn:6h
+        expr: (1 - sum(increase(engine_request_seconds_bucket{outcome="completed",le="1"}[6h])) / sum(increase(engine_request_seconds_count{outcome="completed"}[6h]))) / 0.05
+      - record: engine:latency_eligible:1h
+        expr: sum(increase(engine_request_seconds_count{outcome="completed"}[1h]))
+      - record: engine:latency_eligible:6h
+        expr: sum(increase(engine_request_seconds_count{outcome="completed"}[6h]))
+
+      # Fast burn: 14.4x over 1h and 5m spends 2% of a 30-day budget in an hour. Pages.
+      - alert: EngineAvailabilityFastBurn
+        expr: (engine:availability_burn:1h > 14.4 and engine:availability_burn:5m > 14.4) and engine:eligible:1h >= 20
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: Availability error budget is burning 14.4 times too fast over 1h and 5m.
+
+      # Slow burn: 6x over 6h and 30m. Opens a ticket, does not page.
+      - alert: EngineAvailabilitySlowBurn
+        expr: (engine:availability_burn:6h > 6 and engine:availability_burn:30m > 6) and engine:eligible:6h >= 20
+        for: 15m
+        labels: {severity: warn}
+        annotations:
+          summary: Availability error budget is burning 6 times too fast over 6h and 30m.
+
+      - alert: EngineLatencyFastBurn
+        expr: (engine:latency_burn:1h > 14.4 and engine:latency_burn:5m > 14.4) and engine:latency_eligible:1h >= 20
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: Latency error budget is burning 14.4 times too fast over 1h and 5m.
+
+      - alert: EngineLatencySlowBurn
+        expr: (engine:latency_burn:6h > 6 and engine:latency_burn:30m > 6) and engine:latency_eligible:6h >= 20
+        for: 15m
+        labels: {severity: warn}
+        annotations:
+          summary: Latency error budget is burning 6 times too fast over 6h and 30m.

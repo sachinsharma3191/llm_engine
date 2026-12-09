@@ -30,7 +30,7 @@ from custom_lllm_infereence_engine.engine.runtime.request import (
     SamplingParams,
 )
 from custom_lllm_infereence_engine.engine.scheduler import QueueFullError
-from custom_lllm_infereence_engine.reliability import NotAcceptingError
+from custom_lllm_infereence_engine.reliability import BreakerOpenError, NotAcceptingError
 
 from .runtime import EngineRuntime, ServiceBundle
 from .schemas import ChatCompletionRequest, ChatEndRequest, CompletionRequest
@@ -420,6 +420,9 @@ def create_app(
         except QueueFullError as exc:
             semaphore.release()
             raise ApiError(429, "overloaded", str(exc)) from exc
+        except BreakerOpenError as exc:
+            semaphore.release()
+            raise ApiError(503, "breaker_open", str(exc)) from exc
         except NotAcceptingError as exc:
             semaphore.release()
             raise ApiError(503, "draining", str(exc)) from exc

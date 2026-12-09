@@ -25,6 +25,8 @@ from custom_lllm_infereence_engine.engine.tokenizer import (
 )
 from custom_lllm_infereence_engine.observability import EventLog, MetricError, Registry
 from custom_lllm_infereence_engine.reliability import (
+    BreakerConfig,
+    BreakerState,
     HealthState,
     NotAcceptingError,
     ReliableService,
@@ -383,3 +385,65 @@ class TestLogRedaction:
         terminal = [line for line in lines if '"event": "terminal"' in line]
         assert len(terminal) == 5
         assert sum(service.terminals.by_reason.values()) == 5
+
+
+class TestLatencyMetrics:
+
+    def test_ttft_and_tpot_are_recorded_for_a_completed_stream(self, model, tokenizer):
+        service = make_service(model, tokenizer, Clock())
+        service.submit(request("lat", max_new=4))
+        service.run_until_idle()
+        text = service.registry.render()
+        assert "engine_ttft_seconds_count 1" in text
+        assert "engine_tpot_seconds_count 1" in text
+
+
+class TestBreakerDrill:
+    """Simulated fault drill. Failures are injected at the batch seam and timed on a fake
+    clock, so the numbers are simulated, not measured on real hardware."""
+
+    def test_repeated_failures_open_the_breaker_and_recovery_closes_it(
+        self, model, tokenizer, monkeypatch
+    ):
+        clock = Clock()
+        TestRetries().inject(
+            monkeypatch, lambda n: RuntimeError("injected fault") if n <= 3 else None
+        )
+        service = make_service(
+            model,
+            tokenizer,
+            clock,
+            config=ServiceConfig(
+                breaker=BreakerConfig(failure_threshold=3, cooldown_seconds=10.0)
+            ),
+        )
+        onset = clock()
+        for index in range(3):
+            service.submit(request(f"f{index}", max_new=3))
+            service.run_until_idle()
+        detected = clock()
+        assert service.breaker_state is BreakerState.OPEN
+
+        with pytest.raises(NotAcceptingError):
+            service.submit(request("refused", max_new=3))
+        health = service.health()
+        assert health["ready"] is False and "breaker_open" in health["reasons"]
+        assert 'engine_rejected_total{reason="breaker_open"} 1' in (
+            service.registry.render()
+        )
+
+        clock.advance(10.0)
+        service.submit(request("probe", max_new=3))
+        service.run_until_idle()
+        restored = clock()
+        assert service.breaker_state is BreakerState.CLOSED
+        assert service._scheduler.results["probe"].finish_reason is FinishReason.LENGTH
+
+        text = service.registry.render()
+        assert 'engine_breaker_state{state="closed"} 1' in text
+        assert 'engine_breaker_transitions_total{state="open"} 1' in text
+        assert 'engine_breaker_transitions_total{state="closed"} 1' in text
+        # Simulated timings: the breaker opens on the failing request (detection at onset here),
+        # and service is restored when the probe succeeds after the cooldown.
+        assert detected - onset == 0.0
+        assert restored - onset == 10.0

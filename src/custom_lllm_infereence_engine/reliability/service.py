@@ -13,9 +13,14 @@ from dataclasses import dataclass, field
 
 from custom_lllm_infereence_engine.engine.runtime.engine import FinishReason
 from custom_lllm_infereence_engine.engine.runtime.request import InferenceRequest
-from custom_lllm_infereence_engine.engine.scheduler import FinishEvent, QueueFullError
+from custom_lllm_infereence_engine.engine.scheduler import (
+    FinishEvent,
+    QueueFullError,
+    TokenEvent,
+)
 from custom_lllm_infereence_engine.observability import EventLog, Registry
 
+from .breaker import BreakerConfig, BreakerState, CircuitBreaker
 from .health import HealthState, liveness, readiness
 from .retry import RetryPolicy
 
@@ -24,12 +29,17 @@ class NotAcceptingError(RuntimeError):
     """The service is draining, stopped or starting and is not taking new requests."""
 
 
+class BreakerOpenError(NotAcceptingError):
+    """The circuit breaker is open after repeated engine failures. Retry after the cooldown."""
+
+
 @dataclass(frozen=True)
 class ServiceConfig:
     default_deadline_seconds: float | None = None
     stall_seconds: float = 30.0
     drain_timeout_seconds: float = 30.0
     max_attempts: int = 2
+    breaker: BreakerConfig = field(default_factory=BreakerConfig)
 
 
 @dataclass
@@ -39,6 +49,7 @@ class _Tracked:
     deadline_at: float | None
     submitted_at: float
     attempt: int = 1
+    first_token_at: float | None = None
 
 
 @dataclass
@@ -52,6 +63,8 @@ class TerminalCounts:
 class ReliableService:
 
     LATENCY_BUCKETS = (0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 30.0)
+    TTFT_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
+    TPOT_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0)
 
     def __init__(
         self,
@@ -106,6 +119,32 @@ class ReliableService:
             self.LATENCY_BUCKETS,
             ("outcome",),
         )
+        self._ttft = self.registry.histogram(
+            "engine_ttft_seconds",
+            "Time from submission to the first generated token",
+            self.TTFT_BUCKETS,
+        )
+        self._tpot = self.registry.histogram(
+            "engine_tpot_seconds",
+            "Mean time per output token after the first, for completed requests",
+            self.TPOT_BUCKETS,
+        )
+        self._breaker_state = self.registry.gauge(
+            "engine_breaker_state",
+            "1 for the current circuit breaker state, 0 for the others",
+            ("state",),
+        )
+        self._breaker_transitions = self.registry.counter(
+            "engine_breaker_transitions_total",
+            "Circuit breaker transitions by the state entered",
+            ("state",),
+        )
+        self._breaker = CircuitBreaker(
+            clock,
+            self._config.breaker,
+            on_transition=self._on_breaker_transition,
+        )
+        self._set_breaker_gauge()
 
     # ------------------------------------------------------------------
     # Admission
@@ -125,12 +164,17 @@ class ReliableService:
         if self._state is not HealthState.READY:
             self._rejected.inc(reason="not_accepting")
             raise NotAcceptingError(f"service is {self._state.value}")
+        if not self._breaker.allow():
+            self._rejected.inc(reason="breaker_open")
+            raise BreakerOpenError("engine breaker is open after repeated failures")
         try:
             self._scheduler.submit(request, seed=seed)
         except QueueFullError:
+            self._breaker.record_neutral()
             self._rejected.inc(reason="queue_full")
             raise
         except (ValueError, TypeError):
+            self._breaker.record_neutral()
             self._rejected.inc(reason="invalid")
             raise
         now = self._clock()
@@ -169,6 +213,8 @@ class ReliableService:
         for event in events:
             if isinstance(event, FinishEvent):
                 self._on_finish(event)
+            elif isinstance(event, TokenEvent):
+                self._on_token(event.request_id)
         self._refresh_gauges()
         return [
             event for event in events if not isinstance(event, FinishEvent)
@@ -233,6 +279,13 @@ class ReliableService:
             self._errors.inc(kind="permanent")
         self._terminate(rid, event.reason)
 
+    def _on_token(self, rid: str) -> None:
+        tracked = self._tracked.get(rid)
+        if tracked is not None and tracked.first_token_at is None:
+            now = self._clock()
+            tracked.first_token_at = now
+            self._ttft.observe(now - tracked.submitted_at)
+
     def _expire_deadlines(self, now: float) -> None:
         for rid, tracked in list(self._tracked.items()):
             if (
@@ -267,8 +320,19 @@ class ReliableService:
         }[reason]
         self._requests.inc(outcome=outcome)
         self.terminals.add(reason.value)
+        if outcome == "failed":
+            self._breaker.record_failure()
+        elif outcome == "completed":
+            self._breaker.record_success()
+        else:
+            self._breaker.record_neutral()
         if tracked is not None:
-            self._latency.observe(self._clock() - tracked.submitted_at, outcome=outcome)
+            now = self._clock()
+            self._latency.observe(now - tracked.submitted_at, outcome=outcome)
+            if outcome == "completed" and tracked.first_token_at is not None:
+                generated = len(self._scheduler.results[rid].generated_token_ids)
+                if generated > 1:
+                    self._tpot.observe((now - tracked.first_token_at) / (generated - 1))
         self._log.event(
             "terminal", request_id=rid, reason=reason.value, outcome=outcome
         )
@@ -338,13 +402,33 @@ class ReliableService:
             now=self._clock(),
             stall_seconds=self._config.stall_seconds,
         )
+        breaker = self._breaker.state
+        if breaker is BreakerState.OPEN:
+            ready = False
+            reasons = [*reasons, "breaker_open"]
         return {
             "state": self._state.value,
             "ready": ready,
             "reasons": reasons,
             "live": live,
             "live_reason": live_reason,
+            "breaker": breaker.value,
         }
+
+    @property
+    def breaker_state(self) -> BreakerState:
+        return self._breaker.state
+
+    def _on_breaker_transition(self, state: BreakerState) -> None:
+        self._breaker_transitions.inc(state=state.value)
+        self._set_breaker_gauge()
+        self._log.event("breaker_transition", state=state.value)
+
+    def _set_breaker_gauge(self) -> None:
+        for state in BreakerState:
+            self._breaker_state.set(
+                1.0 if state is self._breaker.state else 0.0, state=state.value
+            )
 
     def _refresh_gauges(self) -> None:
         kv = self._scheduler._kv.allocator.counts()

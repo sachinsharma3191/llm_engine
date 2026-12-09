@@ -11,6 +11,27 @@
 # (below) until it is reachable.
 resolver 127.0.0.11 valid=10s ipv6=off;
 
+# API key gate. ENGINE_API_KEY is filled in at container start. With no key set, the gate
+# is off, so local development keeps working. With a key set, every route except /health/
+# needs "Authorization: Bearer <key>". The health routes stay open for container checks.
+map "${ENGINE_API_KEY}" $auth_required {
+    ""       0;
+    default  1;
+}
+
+map $http_authorization $auth_ok {
+    default                   0;
+    "Bearer ${ENGINE_API_KEY}" 1;
+}
+
+# Combines the two flags above: "10" means a key is required and the request lacks it.
+map "$auth_required$auth_ok" $auth_denied {
+    "00"  0;
+    "01"  0;
+    "10"  1;
+    "11"  0;
+}
+
 server {
     listen 8000;
     server_name _;
@@ -31,7 +52,16 @@ server {
     proxy_send_timeout 120s;
     proxy_read_timeout 300s;
 
+    # Health checks: liveness and readiness, no key needed.
+    location /health/ {
+        set $model_upstream http://${MODEL_UPSTREAM};
+        proxy_pass $model_upstream;
+    }
+
     location / {
+        if ($auth_denied) {
+            return 401 '{"error":{"type":"unauthorized","message":"a valid API key is required"}}';
+        }
         set $model_upstream http://${MODEL_UPSTREAM};
         proxy_pass $model_upstream;
         # When the browser disconnects, nginx closes the upstream connection too, and the

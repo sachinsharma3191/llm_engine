@@ -64,8 +64,10 @@ class TestMonitoringSmoke:
                 names.update(re.findall(r"engine_[a-z_]+", rule["expr"]))
         exposition = running.client().get("/metrics").text
         for name in names:
+            # Histograms are exported as name_bucket, name_count and name_sum under one HELP line.
+            base = re.sub(r"_(bucket|count|sum)$", "", name)
             assert (
-                f"# HELP {name} " in exposition
+                f"# HELP {base} " in exposition
             ), f"alert references missing metric {name}"
 
     def test_prometheus_scrapes_the_backend_metrics_path(self):

@@ -108,6 +108,8 @@ services:
     image: nginx:1.27-alpine
     environment:
       MODEL_UPSTREAM: model-service:8000
+      # Checked at the edge. Empty means no check (local development).
+      ENGINE_API_KEY: ${ENGINE_API_KEY:-}
     volumes:
       - ./gateway/default.conf.template:/etc/nginx/templates/default.conf.template:ro
     ports:

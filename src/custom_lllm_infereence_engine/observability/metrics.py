@@ -23,9 +23,11 @@ ALLOWED_VALUES: dict[str, frozenset[str]] = {
             "error",
             "transient",
             "retried",
+            "breaker_open",
         }
     ),
     "kind": frozenset({"transient", "permanent", "transport", "worker"}),
+    "state": frozenset({"closed", "open", "half_open"}),
 }
 
 
