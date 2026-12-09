@@ -12,15 +12,17 @@ the model service, so one address serves the whole stack.
 """
 
 import asyncio
+import json
 import logging
 import time
 from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 
 from custom_lllm_infereence_engine.observability.metrics import Registry
+from custom_lllm_infereence_engine.gateway.sse import SseObserver
 from custom_lllm_infereence_engine.observability.recorder import (
     MAX_READ_LIMIT,
     HistoryRecorder,
@@ -32,6 +34,40 @@ UNREACHABLE = {
 FORWARDED_HEADERS = ("content-type", "x-admin-token", "accept")
 UPSTREAM_BUCKETS = (0.005, 0.025, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
 HISTORY_LAYERS = ("backend", "gateway")
+# Only inference responses enter the client-facing SLI. Health, admin, model and report
+# traffic is not user-visible inference, and chat/end is a control action.
+CLIENT_SLI_ROUTES = frozenset({"completions", "chat"})
+BAD_REASONS = frozenset(
+    {
+        "overloaded",
+        "breaker_open",
+        "draining",
+        "engine_error",
+        "timeout",
+        "partial_stream",
+        "switching_model",
+        "upstream_unreachable",
+        "upstream_stream_failed",
+    }
+)
+
+
+def classify_status(status: int, body: bytes) -> tuple[str, str]:
+    """Client-facing (sli, reason) for a complete, non-streamed response."""
+    if 200 <= status < 300:
+        return "good", "ok"
+    if status in (401, 403) or 400 <= status < 500 and status != 429:
+        return "excluded", "invalid"
+    if status == 429:
+        return "bad", "overloaded"
+    reason = None
+    try:
+        reason = json.loads(body)["error"]["type"]
+    except (ValueError, KeyError, TypeError):
+        pass
+    if reason not in BAD_REASONS:
+        reason = "timeout" if status == 504 else "engine_error"
+    return "bad", reason
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +143,9 @@ def create_gateway(
     )
     recorder = HistoryRecorder(reports_dir, "gateway") if reports_dir else None
 
+    def _by_sli(sli: str) -> float:
+        return sum(v for key, v in client_outcomes.samples.items() if key[0] == sli)
+
     def gateway_sample(now: float) -> dict:
         """Cumulative counters for one history line. The UI turns them into rates."""
         by_class: dict[str, float] = {}
@@ -123,7 +162,7 @@ def create_gateway(
             "upstream_calls": int(calls),
             "upstream_seconds": sum(upstream_seconds.sums.values()),
             "upstream_errors": int(sum(upstream_errors.samples.values())),
-            "owned_bad": int(sum(client_outcomes.samples.values())),
+            **{f"client_{sli}": int(_by_sli(sli)) for sli in ("good", "bad", "excluded")},
         }
 
     async def sample_forever() -> None:
@@ -147,6 +186,10 @@ def create_gateway(
 
     app = FastAPI(title="engine-gateway", lifespan=lifespan)
 
+    def count_client(route: str, sli: str, reason: str) -> None:
+        if route in CLIENT_SLI_ROUTES:
+            client_outcomes.inc(sli=sli, reason=reason)
+
     def count_response(route: str, status_code: int) -> None:
         requests_total.inc(route=route, status_class=f"{status_code // 100}xx")
 
@@ -163,7 +206,7 @@ def create_gateway(
             )
         except httpx.HTTPError:
             upstream_errors.inc(route=route)
-            client_outcomes.inc(sli="bad", reason="upstream_unreachable")
+            count_client(route, "bad", "upstream_unreachable")
             count_response(route, 502)
             return JSONResponse(UNREACHABLE, status_code=502)
         upstream_seconds.observe(time.perf_counter() - started, route=route)
@@ -187,7 +230,7 @@ def create_gateway(
             upstream_response = await client.send(upstream_request, stream=True)
         except httpx.HTTPError:
             upstream_errors.inc(route=route)
-            client_outcomes.inc(sli="bad", reason="upstream_unreachable")
+            count_client(route, "bad", "upstream_unreachable")
             count_response(route, 502)
             return JSONResponse(UNREACHABLE, status_code=502)
         upstream_seconds.observe(time.perf_counter() - started, route=route)
@@ -196,6 +239,8 @@ def create_gateway(
         if not content_type.startswith("text/event-stream"):
             data = await upstream_response.aread()
             await upstream_response.aclose()
+            sli, reason = classify_status(upstream_response.status_code, data)
+            count_client(route, sli, reason)
             return Response(
                 content=data,
                 status_code=upstream_response.status_code,
@@ -203,24 +248,28 @@ def create_gateway(
             )
 
         async def relay():
-            # A stream is complete only when the model service sends its final [DONE] frame.
-            # Anything else after headers was a failure the client saw as a truncated stream.
-            done = False
-            tail = b""
+            # One client-facing outcome per stream, decided when the stream ends:
+            #   complete ([DONE] and no error event)        -> good
+            #   error event then [DONE]                      -> bad, partial_stream
+            #   ended or failed without [DONE]               -> bad, upstream_stream_failed
+            #   client went away before the end              -> excluded, client_cancelled
+            observer = SseObserver()
+            outcome: tuple[str, str] | None = None
             try:
                 async for chunk in upstream_response.aiter_raw():
-                    if not done:
-                        window = tail + chunk
-                        done = b"[DONE]" in window
-                        tail = window[-8:]
+                    observer.feed(chunk)
                     yield chunk
-                if not done:
-                    client_outcomes.inc(sli="bad", reason="upstream_stream_failed")
+                if observer.done and not observer.error_seen:
+                    outcome = ("good", "ok")
+                elif observer.done:
+                    outcome = ("bad", "partial_stream")
+                else:
+                    outcome = ("bad", "upstream_stream_failed")
             except httpx.HTTPError:
-                # Ends the response cleanly; the client sees the same truncation either way.
-                if not done:
-                    client_outcomes.inc(sli="bad", reason="upstream_stream_failed")
+                outcome = ("bad", "upstream_stream_failed")
             finally:
+                sli, reason = outcome if outcome is not None else ("excluded", "client_cancelled")
+                count_client(route, sli, reason)
                 await upstream_response.aclose()
 
         return StreamingResponse(
@@ -263,6 +312,12 @@ def create_gateway(
     @app.get("/metrics")
     async def metrics():
         return await send_json("GET", "/metrics")
+
+    @app.get("/gateway/metrics")
+    async def gateway_metrics():
+        # The gateway's own registry: client-facing outcomes. Kept apart from /metrics,
+        # which is proxied from the model service and must stay the backend's signal.
+        return PlainTextResponse(registry.render())
 
     @app.get("/v1/reports")
     async def reports_index():

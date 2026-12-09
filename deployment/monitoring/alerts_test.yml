@@ -53,14 +53,14 @@ tests:
         eval_time: 25m
         exp_samples: []
 
-  # Half of client-visible responses are breaker-open 503s. That is 50x burn, which
-  # must page once both the 1h and 5m windows agree and the event gate is met.
-  - name: sustained_breaker_refusals_page_client_availability
+  # Client-facing SLI (gateway). Half of inference responses are client-visible failures.
+  # 50x burn over both windows, with the event gate met, pages.
+  - name: sustained_client_failures_page
     interval: 1m
     input_series:
-      - series: 'engine_http_outcomes_total{sli="good",reason="ok"}'
+      - series: 'gateway_client_outcomes_total{sli="good",reason="ok"}'
         values: '0+1x30'
-      - series: 'engine_http_outcomes_total{sli="bad",reason="breaker_open"}'
+      - series: 'gateway_client_outcomes_total{sli="bad",reason="partial_stream"}'
         values: '0+1x30'
     alert_rule_test:
       - eval_time: 25m
@@ -69,13 +69,34 @@ tests:
           - exp_labels:
               severity: page
             exp_annotations:
-              summary: Client-visible availability (HTTP, including breaker and overload refusals) is burning 14.4 times too fast over 1h and 5m.
+              summary: "Client-visible availability (gateway: refusals, overload, upstream failures and truncated streams) is burning 14.4 times too fast over 1h and 5m."
 
-  # Healthy traffic must not raise any availability alert.
-  - name: healthy_traffic_raises_no_availability_alert
+  # Failures stop after minute 20. Once the 5m window is clean, the page resolves even
+  # though the 1h window still shows the earlier failures.
+  - name: client_alert_resolves_when_failures_stop
     interval: 1m
     input_series:
-      - series: 'engine_http_outcomes_total{sli="good",reason="ok"}'
+      - series: 'gateway_client_outcomes_total{sli="good",reason="ok"}'
+        values: '0+2x50'
+      - series: 'gateway_client_outcomes_total{sli="bad",reason="upstream_stream_failed"}'
+        values: '0+1x20 20x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: EngineClientAvailabilityFastBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: "Client-visible availability (gateway: refusals, overload, upstream failures and truncated streams) is burning 14.4 times too fast over 1h and 5m."
+      - eval_time: 45m
+        alertname: EngineClientAvailabilityFastBurn
+        exp_alerts: []
+
+  # Healthy gateway traffic raises no client alert.
+  - name: healthy_gateway_traffic_raises_no_client_alert
+    interval: 1m
+    input_series:
+      - series: 'gateway_client_outcomes_total{sli="good",reason="ok"}'
         values: '0+1x30'
     alert_rule_test:
       - eval_time: 25m
@@ -84,3 +105,43 @@ tests:
       - eval_time: 25m
         alertname: EngineClientAvailabilitySlowBurn
         exp_alerts: []
+
+  # Sparse traffic: 10 failures and no successes is below the 20-event gate, so no page.
+  - name: sparse_client_failures_below_event_gate_do_not_page
+    interval: 1m
+    input_series:
+      - series: 'gateway_client_outcomes_total{sli="bad",reason="upstream_unreachable"}'
+        values: '0+1x10'
+      - series: 'gateway_client_outcomes_total{sli="good",reason="ok"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: EngineClientAvailabilityFastBurn
+        exp_alerts: []
+
+  # No gateway client traffic at all: the client burn is undefined, not zero or NaN.
+  - name: missing_gateway_traffic_leaves_client_burn_undefined
+    interval: 1m
+    input_series:
+      - series: 'gateway_client_outcomes_total{sli="good",reason="ok"}'
+        values: '0x30'
+    promql_expr_test:
+      - expr: engine:client_availability_burn:5m
+        eval_time: 25m
+        exp_samples: []
+
+  # A counter reset (for example a gateway restart) must not invent or hide burn:
+  # half the events are failures, before and after the reset.
+  - name: counter_reset_keeps_client_burn_correct
+    interval: 1m
+    input_series:
+      - series: 'gateway_client_outcomes_total{sli="good",reason="ok"}'
+        values: '0+1x10 0+1x30'
+      - series: 'gateway_client_outcomes_total{sli="bad",reason="partial_stream"}'
+        values: '0+1x10 0+1x30'
+    promql_expr_test:
+      - expr: engine:client_availability_burn:5m
+        eval_time: 15m
+        exp_samples:
+          - labels: 'engine:client_availability_burn:5m{}'
+            value: 50
