@@ -500,6 +500,14 @@ class ReliableService:
     def breaker_state(self) -> BreakerState:
         return self._breaker.state
 
+    def queue_depth(self) -> int:
+        """Requests waiting for admission. Read on the runtime thread only."""
+        return self._scheduler.queue_depth()
+
+    def active_requests(self) -> int:
+        """Admitted requests that have not reached a terminal event."""
+        return len(self._tracked) - self._scheduler.queue_depth()
+
     def _on_breaker_transition(self, state: BreakerState) -> None:
         self._breaker_transitions.inc(state=state.value)
         self._set_breaker_gauge()
@@ -529,6 +537,6 @@ class ReliableService:
     def _refresh_gauges(self) -> None:
         kv = self._scheduler._kv.allocator.counts()
         self._queue_depth.set(self._scheduler.queue_depth())
-        self._active.set(len(self._tracked) - self._scheduler.queue_depth())
+        self._active.set(self.active_requests())
         self._kv_active.set(kv["active"])
         self._kv_cached.set(kv["cached"])

@@ -7,11 +7,15 @@ Endpoints:
   POST /v1/completions     non-streaming JSON, or SSE with ``stream: true``
   POST /v1/chat/completions  only when the tokenizer ships a chat template
   GET  /metrics            Prometheus text
+  GET  /v1/reports         names of the operator reports
+  GET  /v1/reports/{name}  one report from live state (overview, requests, latency, ...)
+  GET  /v1/history/backend recent history samples from the reports directory
 
 Errors use one shape: ``{"error": {"type": ..., "message": ...}}``.
 """
 
 import asyncio
+import logging
 import os
 from dataclasses import replace
 import json
@@ -20,7 +24,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
@@ -30,6 +34,15 @@ from custom_lllm_infereence_engine.engine.runtime.request import (
     SamplingParams,
 )
 from custom_lllm_infereence_engine.engine.scheduler import QueueFullError
+from custom_lllm_infereence_engine.observability.recorder import (
+    MAX_READ_LIMIT,
+    HistoryRecorder,
+)
+from custom_lllm_infereence_engine.observability.reports import (
+    REPORT_NAMES,
+    backend_sample,
+    build_report,
+)
 from custom_lllm_infereence_engine.reliability import BreakerOpenError, NotAcceptingError
 
 from .runtime import EngineRuntime, ServiceBundle
@@ -110,6 +123,37 @@ def create_app(
         if not ids:
             active_chats.pop(chat_id, None)
 
+    recorder = (
+        HistoryRecorder(settings.reports_dir, "backend") if settings.reports_dir else None
+    )
+
+    async def sample_now() -> dict | None:
+        """Read the overview on the engine thread and append one history line."""
+        current = state["runtime"]
+        if current is None or state["switching"] or recorder is None:
+            return None
+        service = current.bundle.service
+        model_id = current.bundle.model_id
+        report = await asyncio.wait_for(
+            asyncio.wrap_future(
+                current.call(lambda: build_report(service, "overview", model_id))
+            ),
+            timeout=10.0,
+        )
+        record = backend_sample(report)
+        await asyncio.to_thread(recorder.append, record)
+        return record
+
+    async def sample_forever() -> None:
+        while True:
+            await asyncio.sleep(settings.report_sample_seconds)
+            try:
+                await sample_now()
+            except Exception as exc:  # noqa: BLE001 - a missed sample must not stop the sampler
+                logging.getLogger(__name__).warning("report sample skipped: %s", exc)
+
+    state["sample_now"] = sample_now
+
     async def load() -> None:
         """Build the engine in the background so health endpoints answer while it loads."""
         try:
@@ -127,7 +171,12 @@ def create_app(
     async def lifespan(app: FastAPI):
         loader = asyncio.create_task(load())
         state["loader"] = loader
+        sampler = None
+        if recorder is not None and settings.report_sample_seconds > 0:
+            sampler = asyncio.create_task(sample_forever())
         yield
+        if sampler is not None:
+            sampler.cancel()
         if not loader.done():
             loader.cancel()
         if state["runtime"] is not None:
@@ -378,6 +427,30 @@ def create_app(
         service = runtime().bundle.service
         service.refresh_process_gauges()
         return PlainTextResponse(service.registry.render())
+
+    @app.get("/v1/reports")
+    async def reports_index():
+        return {"reports": list(REPORT_NAMES)}
+
+    @app.get("/v1/reports/{name}")
+    async def report(name: str):
+        if name not in REPORT_NAMES:
+            raise ApiError(404, "not_found", f"unknown report {name!r}")
+        current = runtime()
+        service = current.bundle.service
+        model_id = current.bundle.model_id
+        return await asyncio.wrap_future(
+            current.call(lambda: build_report(service, name, model_id))
+        )
+
+    @app.get("/v1/history/{layer}")
+    async def history(layer: str, limit: int = Query(720, ge=1, le=MAX_READ_LIMIT)):
+        if layer != "backend":
+            raise ApiError(404, "not_found", f"no history for layer {layer!r}")
+        if recorder is None:
+            return {"layer": layer, "enabled": False, "samples": []}
+        rows = await asyncio.to_thread(recorder.read_last, limit)
+        return {"layer": layer, "enabled": True, "samples": rows}
 
     def build_request(text: str, body) -> InferenceRequest:
         if len(text) > settings.max_prompt_chars:

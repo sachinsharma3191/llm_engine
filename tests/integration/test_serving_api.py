@@ -59,6 +59,9 @@ def settings(**overrides) -> ServingSettings:
         default_deadline_seconds=None,
         stream_idle_timeout_seconds=30.0,
         state_db=":memory:",
+        # No background sampling and no history files in tests; the history tests opt in.
+        reports_dir=None,
+        report_sample_seconds=0.0,
     )
     values.update(overrides)
     return ServingSettings(**values)

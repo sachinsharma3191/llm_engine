@@ -35,3 +35,6 @@ dist/
 
 # Local secrets for the compose stack and native services. Never commit.
 deployment/docker/.env
+
+# Operator history written by the serving and gateway samplers (see serving/settings.py)
+var/
