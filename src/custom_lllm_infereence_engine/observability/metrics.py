@@ -32,6 +32,8 @@ ALLOWED_VALUES: dict[str, frozenset[str]] = {
             "client_cancelled",
             "invalid",
             "switching_model",
+            "upstream_unreachable",
+            "upstream_stream_failed",
         }
     ),
     "sli": frozenset({"good", "bad", "excluded"}),

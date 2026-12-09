@@ -164,6 +164,10 @@ class ReliableService:
         self._generated = self.registry.counter(
             "engine_generated_tokens_total", "Generated tokens emitted by the engine"
         )
+        self._prompt_tokens = self.registry.counter(
+            "engine_prompt_tokens_total",
+            "Prompt tokens of requests that reached a terminal outcome, any outcome",
+        )
         self._good = self.registry.counter(
             "engine_good_requests_total",
             "Completed requests within the latency objective (goodput numerator)",
@@ -391,6 +395,10 @@ class ReliableService:
         }[reason]
         self._requests.inc(outcome=outcome)
         self.terminals.add(reason.value)
+        result = self._scheduler.results.get(rid)
+        if result is not None:
+            # Counted once per request at its terminal event, whatever the outcome.
+            self._prompt_tokens.inc(len(result.prompt_token_ids))
         if outcome == "failed":
             self._breaker.record_failure()
         elif outcome == "completed":

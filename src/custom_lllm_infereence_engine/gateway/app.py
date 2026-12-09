@@ -98,6 +98,13 @@ def create_gateway(
         "Upstream calls that failed to connect or answered with no response",
         ("route",),
     )
+    # Client-visible failures the gateway itself produced. Responses the model service
+    # answered are counted there, so these events never overlap with the engine's counts.
+    client_outcomes = registry.counter(
+        "gateway_client_outcomes_total",
+        "Client-visible failures the gateway produced itself, by SLI class and reason",
+        ("sli", "reason"),
+    )
     recorder = HistoryRecorder(reports_dir, "gateway") if reports_dir else None
 
     def gateway_sample(now: float) -> dict:
@@ -116,6 +123,7 @@ def create_gateway(
             "upstream_calls": int(calls),
             "upstream_seconds": sum(upstream_seconds.sums.values()),
             "upstream_errors": int(sum(upstream_errors.samples.values())),
+            "owned_bad": int(sum(client_outcomes.samples.values())),
         }
 
     async def sample_forever() -> None:
@@ -155,6 +163,7 @@ def create_gateway(
             )
         except httpx.HTTPError:
             upstream_errors.inc(route=route)
+            client_outcomes.inc(sli="bad", reason="upstream_unreachable")
             count_response(route, 502)
             return JSONResponse(UNREACHABLE, status_code=502)
         upstream_seconds.observe(time.perf_counter() - started, route=route)
@@ -178,6 +187,7 @@ def create_gateway(
             upstream_response = await client.send(upstream_request, stream=True)
         except httpx.HTTPError:
             upstream_errors.inc(route=route)
+            client_outcomes.inc(sli="bad", reason="upstream_unreachable")
             count_response(route, 502)
             return JSONResponse(UNREACHABLE, status_code=502)
         upstream_seconds.observe(time.perf_counter() - started, route=route)
@@ -193,9 +203,23 @@ def create_gateway(
             )
 
         async def relay():
+            # A stream is complete only when the model service sends its final [DONE] frame.
+            # Anything else after headers was a failure the client saw as a truncated stream.
+            done = False
+            tail = b""
             try:
                 async for chunk in upstream_response.aiter_raw():
+                    if not done:
+                        window = tail + chunk
+                        done = b"[DONE]" in window
+                        tail = window[-8:]
                     yield chunk
+                if not done:
+                    client_outcomes.inc(sli="bad", reason="upstream_stream_failed")
+            except httpx.HTTPError:
+                # Ends the response cleanly; the client sees the same truncation either way.
+                if not done:
+                    client_outcomes.inc(sli="bad", reason="upstream_stream_failed")
             finally:
                 await upstream_response.aclose()
 

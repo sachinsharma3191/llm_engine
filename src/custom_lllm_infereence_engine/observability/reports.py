@@ -147,6 +147,9 @@ def _throughput(service, stats) -> dict:
     scheduler = stats["scheduler"]
     return {
         "tokens_total": scheduler["tokens_generated"],
+        "prompt_tokens_total": int(
+            sum(service.registry.get("engine_prompt_tokens_total").samples.values())
+        ),
         "steps": scheduler["steps"],
         "admitted": scheduler["admitted"],
         "batch_size_mean": scheduler["batch_size_mean"],
@@ -282,6 +285,7 @@ def _overview(sections: dict) -> dict:
             "requests_attempted": requests["attempted"],
             "completed_share": requests["completed_share"],
             "tokens_total": sections["throughput"]["tokens_total"],
+            "prompt_tokens_total": sections["throughput"]["prompt_tokens_total"],
             "latency_p95_seconds": sections["latency"]["overall"]["quantiles"]["p95"],
             "ttft_p95_seconds": sections["ttft"]["quantiles"]["p95"],
             "tpot_p50_seconds": sections["tpot"]["quantiles"]["p50"],
@@ -326,6 +330,7 @@ def backend_sample(report: dict) -> dict:
         "finished": head["requests_finished"],
         "attempted": head["requests_attempted"],
         "tokens": head["tokens_total"],
+        "prompt_tokens": head["prompt_tokens_total"],
         "queue": head["queue_depth"],
         "active": head["active_requests"],
         "kv_active": head["kv_active"],
