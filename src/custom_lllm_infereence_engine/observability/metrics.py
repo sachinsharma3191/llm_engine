@@ -24,10 +24,39 @@ ALLOWED_VALUES: dict[str, frozenset[str]] = {
             "transient",
             "retried",
             "breaker_open",
+            "ok",
+            "overloaded",
+            "draining",
+            "engine_error",
+            "partial_stream",
+            "client_cancelled",
+            "invalid",
+            "switching_model",
+            "upstream_unreachable",
+            "upstream_stream_failed",
         }
     ),
+    "sli": frozenset({"good", "bad", "excluded"}),
     "kind": frozenset({"transient", "permanent", "transport", "worker"}),
     "state": frozenset({"closed", "open", "half_open"}),
+    # Gateway routes and response classes. Fixed sets, so a path never becomes a label.
+    "route": frozenset(
+        {
+            "completions",
+            "chat",
+            "chat_end",
+            "models",
+            "catalog",
+            "status",
+            "metrics",
+            "reports",
+            "history",
+            "health",
+            "admin",
+            "other",
+        }
+    ),
+    "status_class": frozenset({"1xx", "2xx", "3xx", "4xx", "5xx"}),
 }
 
 
@@ -130,6 +159,10 @@ class Registry:
         labels: tuple[str, ...] = (),
     ) -> Histogram:
         return self._register(Histogram(name, help, buckets, labels))
+
+    def get(self, name: str):
+        """The registered metric with this name. Raises KeyError if it was never registered."""
+        return self._metrics[name]
 
     def series_count(self) -> int:
         total = 0

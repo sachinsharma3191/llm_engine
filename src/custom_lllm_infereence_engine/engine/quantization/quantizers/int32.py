@@ -21,7 +21,11 @@ class INT32Quantizer(GranularQuantizer):
         super().__init__(PrecisionType.INT32, config)
 
     def _quantize(self, weights):
+        # Round in float64 off MPS, as the granular path does: float32 cannot
+        # hold 2**31-1, so its clamp would become 2**31 and wrap in the int32 cast.
+        # MPS has no float64 and keeps float32 (documented backend limitation).
+        compute = torch.float32 if weights.device.type == "mps" else torch.float64
+        values, scale = symmetric_quantize(weights.to(compute), 32)
 
-        values, scale = symmetric_quantize(weights, 32)
-
-        return values.to(torch.int32), scale, None
+        # The scale is stored at float32 (4 bytes); its ~6e-8 rounding is far below the code error.
+        return values.to(torch.int32), scale.to(torch.float32), None

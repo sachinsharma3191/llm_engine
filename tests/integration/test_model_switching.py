@@ -251,7 +251,7 @@ class TestStatus:
         assert body["active"] == "tiny/model"
         assert body["state_db"]["backend"] == "sqlite" and body["state_db"]["reachable"] is True
         assert body["cache"] == {"enabled": False, "reachable": False}
-        assert body["disk"]["total_bytes"] > 0 or body["disk"] is None
+        assert body["disk"] is None or body["disk"]["total_bytes"] > 0
         assert isinstance(body["recent_jobs"], list)
 
     def test_a_completed_switch_shows_its_phase_timings(self, client):

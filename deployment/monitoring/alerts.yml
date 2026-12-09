@@ -44,29 +44,69 @@ groups:
   - name: engine-slo
     rules:
       - record: engine:availability_burn:5m
-        expr: (sum(increase(engine_requests_total{outcome=~"failed|timeout"}[5m])) / sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[5m]))) / 0.01
+        expr: ((sum(increase(engine_requests_total{outcome=~"failed|timeout"}[5m])) or vector(0)) / (sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[5m])) > 0)) / 0.01
       - record: engine:availability_burn:30m
-        expr: (sum(increase(engine_requests_total{outcome=~"failed|timeout"}[30m])) / sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[30m]))) / 0.01
+        expr: ((sum(increase(engine_requests_total{outcome=~"failed|timeout"}[30m])) or vector(0)) / (sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[30m])) > 0)) / 0.01
       - record: engine:availability_burn:1h
-        expr: (sum(increase(engine_requests_total{outcome=~"failed|timeout"}[1h])) / sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[1h]))) / 0.01
+        expr: ((sum(increase(engine_requests_total{outcome=~"failed|timeout"}[1h])) or vector(0)) / (sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[1h])) > 0)) / 0.01
       - record: engine:availability_burn:6h
-        expr: (sum(increase(engine_requests_total{outcome=~"failed|timeout"}[6h])) / sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[6h]))) / 0.01
+        expr: ((sum(increase(engine_requests_total{outcome=~"failed|timeout"}[6h])) or vector(0)) / (sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[6h])) > 0)) / 0.01
       - record: engine:eligible:1h
         expr: sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[1h]))
       - record: engine:eligible:6h
         expr: sum(increase(engine_requests_total{outcome=~"completed|failed|timeout"}[6h]))
       - record: engine:latency_burn:5m
-        expr: (1 - sum(increase(engine_request_seconds_bucket{outcome="completed",le="1"}[5m])) / sum(increase(engine_request_seconds_count{outcome="completed"}[5m]))) / 0.05
+        expr: (1 - (sum(increase(engine_request_seconds_bucket{outcome="completed",le="1"}[5m])) / (sum(increase(engine_request_seconds_count{outcome="completed"}[5m])) > 0))) / 0.05
       - record: engine:latency_burn:30m
-        expr: (1 - sum(increase(engine_request_seconds_bucket{outcome="completed",le="1"}[30m])) / sum(increase(engine_request_seconds_count{outcome="completed"}[30m]))) / 0.05
+        expr: (1 - (sum(increase(engine_request_seconds_bucket{outcome="completed",le="1"}[30m])) / (sum(increase(engine_request_seconds_count{outcome="completed"}[30m])) > 0))) / 0.05
       - record: engine:latency_burn:1h
-        expr: (1 - sum(increase(engine_request_seconds_bucket{outcome="completed",le="1"}[1h])) / sum(increase(engine_request_seconds_count{outcome="completed"}[1h]))) / 0.05
+        expr: (1 - (sum(increase(engine_request_seconds_bucket{outcome="completed",le="1"}[1h])) / (sum(increase(engine_request_seconds_count{outcome="completed"}[1h])) > 0))) / 0.05
       - record: engine:latency_burn:6h
-        expr: (1 - sum(increase(engine_request_seconds_bucket{outcome="completed",le="1"}[6h])) / sum(increase(engine_request_seconds_count{outcome="completed"}[6h]))) / 0.05
+        expr: (1 - (sum(increase(engine_request_seconds_bucket{outcome="completed",le="1"}[6h])) / (sum(increase(engine_request_seconds_count{outcome="completed"}[6h])) > 0))) / 0.05
       - record: engine:latency_eligible:1h
         expr: sum(increase(engine_request_seconds_count{outcome="completed"}[1h]))
       - record: engine:latency_eligible:6h
         expr: sum(increase(engine_request_seconds_count{outcome="completed"}[6h]))
+      - record: engine:http_availability_burn:5m
+        expr: ((sum(increase(engine_http_outcomes_total{sli="bad"}[5m])) or vector(0)) / (sum(increase(engine_http_outcomes_total{sli=~"good|bad"}[5m])) > 0)) / 0.01
+      - record: engine:http_availability_burn:30m
+        expr: ((sum(increase(engine_http_outcomes_total{sli="bad"}[30m])) or vector(0)) / (sum(increase(engine_http_outcomes_total{sli=~"good|bad"}[30m])) > 0)) / 0.01
+      - record: engine:http_availability_burn:1h
+        expr: ((sum(increase(engine_http_outcomes_total{sli="bad"}[1h])) or vector(0)) / (sum(increase(engine_http_outcomes_total{sli=~"good|bad"}[1h])) > 0)) / 0.01
+      - record: engine:http_availability_burn:6h
+        expr: ((sum(increase(engine_http_outcomes_total{sli="bad"}[6h])) or vector(0)) / (sum(increase(engine_http_outcomes_total{sli=~"good|bad"}[6h])) > 0)) / 0.01
+      - record: engine:http_eligible:1h
+        expr: sum(increase(engine_http_outcomes_total{sli=~"good|bad"}[1h]))
+      - record: engine:http_eligible:6h
+        expr: sum(increase(engine_http_outcomes_total{sli=~"good|bad"}[6h]))
+      # Client-facing SLI from the gateway (one event per inference request). Backend
+      # engine:http_* rules above stay as the separate backend signal.
+      - record: engine:client_availability_burn:5m
+        expr: ((sum(increase(gateway_client_outcomes_total{sli="bad"}[5m])) or vector(0)) / (sum(increase(gateway_client_outcomes_total{sli=~"good|bad"}[5m])) > 0)) / 0.01
+      - record: engine:client_availability_burn:30m
+        expr: ((sum(increase(gateway_client_outcomes_total{sli="bad"}[30m])) or vector(0)) / (sum(increase(gateway_client_outcomes_total{sli=~"good|bad"}[30m])) > 0)) / 0.01
+      - record: engine:client_availability_burn:1h
+        expr: ((sum(increase(gateway_client_outcomes_total{sli="bad"}[1h])) or vector(0)) / (sum(increase(gateway_client_outcomes_total{sli=~"good|bad"}[1h])) > 0)) / 0.01
+      - record: engine:client_availability_burn:6h
+        expr: ((sum(increase(gateway_client_outcomes_total{sli="bad"}[6h])) or vector(0)) / (sum(increase(gateway_client_outcomes_total{sli=~"good|bad"}[6h])) > 0)) / 0.01
+      - record: engine:client_eligible:1h
+        expr: sum(increase(gateway_client_outcomes_total{sli=~"good|bad"}[1h]))
+      - record: engine:client_eligible:6h
+        expr: sum(increase(gateway_client_outcomes_total{sli=~"good|bad"}[6h]))
+
+      - alert: EngineClientAvailabilityFastBurn
+        expr: (engine:client_availability_burn:1h > 14.4 and engine:client_availability_burn:5m > 14.4) and engine:client_eligible:1h >= 20
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "Client-visible availability (gateway: refusals, overload, upstream failures and truncated streams) is burning 14.4 times too fast over 1h and 5m."
+
+      - alert: EngineClientAvailabilitySlowBurn
+        expr: (engine:client_availability_burn:6h > 6 and engine:client_availability_burn:30m > 6) and engine:client_eligible:6h >= 20
+        for: 15m
+        labels: {severity: warn}
+        annotations:
+          summary: Client-visible availability (gateway) is burning 6 times too fast over 6h and 30m.
 
       # Fast burn: 14.4x over 1h and 5m spends 2% of a 30-day budget in an hour. Pages.
       - alert: EngineAvailabilityFastBurn

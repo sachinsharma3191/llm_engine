@@ -41,8 +41,14 @@ class ServingSettings:
     local_files_only: bool = False
     # Optional Redis URL for control-plane caching. Empty means no cache.
     cache_url: str | None = None
+    # Operator history: one JSON line per sample in this directory. None disables it.
+    reports_dir: str | None = "var/reports"
+    # Seconds between history samples. 0 disables the sampler (history still reads).
+    report_sample_seconds: float = 10.0
 
     def __post_init__(self) -> None:
+        if self.report_sample_seconds < 0:
+            raise ValueError("report_sample_seconds must not be negative")
         for name in (
             "block_size",
             "num_blocks",
@@ -96,4 +102,8 @@ class ServingSettings:
             system_prompt=read("SYSTEM_PROMPT", str, base.system_prompt),
             state_db=read("STATE_DB", str, base.state_db),
             cache_url=read("CACHE_URL", str, base.cache_url),
+            reports_dir=read("REPORTS_DIR", str, base.reports_dir),
+            report_sample_seconds=read(
+                "REPORT_SAMPLE_SECONDS", float, base.report_sample_seconds
+            ),
         )

@@ -7,11 +7,15 @@ Endpoints:
   POST /v1/completions     non-streaming JSON, or SSE with ``stream: true``
   POST /v1/chat/completions  only when the tokenizer ships a chat template
   GET  /metrics            Prometheus text
+  GET  /v1/reports         names of the operator reports
+  GET  /v1/reports/{name}  one report from live state (overview, requests, latency, ...)
+  GET  /v1/history/backend recent history samples from the reports directory
 
 Errors use one shape: ``{"error": {"type": ..., "message": ...}}``.
 """
 
 import asyncio
+import logging
 import os
 from dataclasses import replace
 import json
@@ -20,7 +24,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
@@ -30,6 +34,15 @@ from custom_lllm_infereence_engine.engine.runtime.request import (
     SamplingParams,
 )
 from custom_lllm_infereence_engine.engine.scheduler import QueueFullError
+from custom_lllm_infereence_engine.observability.recorder import (
+    MAX_READ_LIMIT,
+    HistoryRecorder,
+)
+from custom_lllm_infereence_engine.observability.reports import (
+    REPORT_NAMES,
+    backend_sample,
+    build_report,
+)
 from custom_lllm_infereence_engine.reliability import BreakerOpenError, NotAcceptingError
 
 from .runtime import EngineRuntime, ServiceBundle
@@ -110,6 +123,37 @@ def create_app(
         if not ids:
             active_chats.pop(chat_id, None)
 
+    recorder = (
+        HistoryRecorder(settings.reports_dir, "backend") if settings.reports_dir else None
+    )
+
+    async def sample_now() -> dict | None:
+        """Read the overview on the engine thread and append one history line."""
+        current = state["runtime"]
+        if current is None or state["switching"] or recorder is None:
+            return None
+        service = current.bundle.service
+        model_id = current.bundle.model_id
+        report = await asyncio.wait_for(
+            asyncio.wrap_future(
+                current.call(lambda: build_report(service, "overview", model_id))
+            ),
+            timeout=10.0,
+        )
+        record = backend_sample(report)
+        await asyncio.to_thread(recorder.append, record)
+        return record
+
+    async def sample_forever() -> None:
+        while True:
+            await asyncio.sleep(settings.report_sample_seconds)
+            try:
+                await sample_now()
+            except Exception as exc:  # noqa: BLE001 - a missed sample must not stop the sampler
+                logging.getLogger(__name__).warning("report sample skipped: %s", exc)
+
+    state["sample_now"] = sample_now
+
     async def load() -> None:
         """Build the engine in the background so health endpoints answer while it loads."""
         try:
@@ -127,7 +171,12 @@ def create_app(
     async def lifespan(app: FastAPI):
         loader = asyncio.create_task(load())
         state["loader"] = loader
+        sampler = None
+        if recorder is not None and settings.report_sample_seconds > 0:
+            sampler = asyncio.create_task(sample_forever())
         yield
+        if sampler is not None:
+            sampler.cancel()
         if not loader.done():
             loader.cancel()
         if state["runtime"] is not None:
@@ -375,7 +424,33 @@ def create_app(
 
     @app.get("/metrics")
     async def metrics():
-        return PlainTextResponse(runtime().bundle.service.registry.render())
+        service = runtime().bundle.service
+        service.refresh_process_gauges()
+        return PlainTextResponse(service.registry.render())
+
+    @app.get("/v1/reports")
+    async def reports_index():
+        return {"reports": list(REPORT_NAMES)}
+
+    @app.get("/v1/reports/{name}")
+    async def report(name: str):
+        if name not in REPORT_NAMES:
+            raise ApiError(404, "not_found", f"unknown report {name!r}")
+        current = runtime()
+        service = current.bundle.service
+        model_id = current.bundle.model_id
+        return await asyncio.wrap_future(
+            current.call(lambda: build_report(service, name, model_id))
+        )
+
+    @app.get("/v1/history/{layer}")
+    async def history(layer: str, limit: int = Query(720, ge=1, le=MAX_READ_LIMIT)):
+        if layer != "backend":
+            raise ApiError(404, "not_found", f"no history for layer {layer!r}")
+        if recorder is None:
+            return {"layer": layer, "enabled": False, "samples": []}
+        rows = await asyncio.to_thread(recorder.read_last, limit)
+        return {"layer": layer, "enabled": True, "samples": rows}
 
     def build_request(text: str, body) -> InferenceRequest:
         if len(text) > settings.max_prompt_chars:
@@ -403,9 +478,18 @@ def create_app(
 
     async def admit(body, text: str):
         """Take a concurrency slot and submit. The caller releases the slot when the response ends."""
-        current = runtime()
+        try:
+            current = runtime()
+        except ApiError:
+            # Inference refused while the model is switching: a client-visible failure of
+            # the engine service. Other routes share runtime() and are not counted here.
+            if state["runtime"] is not None:
+                state["runtime"].bundle.service.record_http("switching_model")
+            raise
+        service = current.bundle.service
         semaphore = state["semaphore"]
         if semaphore.locked():
+            service.record_http("overloaded")
             raise ApiError(429, "overloaded", "too many concurrent requests")
         await semaphore.acquire()
         try:
@@ -419,19 +503,24 @@ def create_app(
             )
         except QueueFullError as exc:
             semaphore.release()
+            service.record_http("overloaded")
             raise ApiError(429, "overloaded", str(exc)) from exc
         except BreakerOpenError as exc:
             semaphore.release()
+            service.record_http("breaker_open")
             raise ApiError(503, "breaker_open", str(exc)) from exc
         except NotAcceptingError as exc:
             semaphore.release()
+            service.record_http("draining")
             raise ApiError(503, "draining", str(exc)) from exc
-        except ApiError:
+        except ApiError as exc:
             semaphore.release()
+            service.record_http("engine_error" if exc.status >= 500 else "invalid")
             raise
         except ValueError as exc:
             # Prompt plus requested reply does not fit the model's context. A client error, not a crash.
             semaphore.release()
+            service.record_http("invalid")
             raise ApiError(400, "context_exceeded", str(exc)) from exc
         except BaseException:
             semaphore.release()
@@ -464,6 +553,7 @@ def create_app(
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )
         finished = False
+        service = current.bundle.service
         try:
             tokens: list[int] = []
             parts: list[str] = []
@@ -474,6 +564,7 @@ def create_app(
                 except asyncio.TimeoutError:
                     await current.cancel(req_id)
                     finished = True
+                    service.record_http("timeout")
                     raise ApiError(
                         504, "timeout", "no progress within the idle timeout"
                     )
@@ -488,10 +579,13 @@ def create_app(
         finally:
             if not finished:
                 current.cancel_nowait(req_id)  # the client went away mid-request
+                service.record_http("client_cancelled")
             _forget(getattr(body, "chat_id", None), req_id)
             semaphore.release()
         if reason is FinishReason.FAILED:
+            service.record_http("engine_error")
             raise ApiError(500, "engine_error", error or "generation failed")
+        service.record_http("ok")
         prompt_tokens = len(current.bundle.tokenizer.encode(text).input_ids)
         choices = [
             {
@@ -528,6 +622,7 @@ def create_app(
         finally:
             if not stream.finished:
                 current.cancel_nowait(req_id)
+                current.bundle.service.record_http("client_cancelled")
             _forget(chat_id, req_id)
             semaphore.release()
 
@@ -538,6 +633,8 @@ def create_app(
             return f"{prefix}data: {data}\n\n"
 
         idle = settings.stream_idle_timeout_seconds
+        service = current.bundle.service
+        emitted = 0
         while True:
             try:
                 item = await asyncio.wait_for(stream.queue.get(), timeout=idle)
@@ -546,6 +643,7 @@ def create_app(
                 # so the browser is told, instead of waiting on a connection forever.
                 stream.finished = True
                 current.cancel_nowait(req_id)
+                service.record_http("partial_stream" if emitted else "timeout")
                 yield frame(
                     {
                         "type": "timeout",
@@ -556,6 +654,7 @@ def create_app(
                 yield frame("[DONE]")
                 return
             if item[0] == "token":
+                emitted += 1
                 if item[2]:
                     chunk_choice = {
                         "index": 0,
@@ -582,11 +681,13 @@ def create_app(
             _, reason, tail, error = item
             stream.finished = True
             if reason is FinishReason.FAILED:
+                service.record_http("partial_stream" if emitted else "engine_error")
                 yield frame(
                     {"type": "engine_error", "message": error or "generation failed"},
                     event="error",
                 )
             else:
+                service.record_http("ok")
                 final_choice = {
                     "index": 0,
                     "text": tail,

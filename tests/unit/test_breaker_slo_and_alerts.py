@@ -16,6 +16,7 @@ from custom_lllm_infereence_engine.reliability import (
     burn_rate,
     budget_remaining,
 )
+from custom_lllm_infereence_engine.reliability import classify_http
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -221,3 +222,68 @@ class TestRegistryLabelsForNewMetrics:
         gauge.set(1, state="half_open")
         with pytest.raises(Exception):
             gauge.set(1, state="request-42")
+
+
+class TestHttpBoundarySLI:
+    """Client-visible availability: which responses count and which are excluded."""
+
+    @pytest.mark.parametrize(
+        "reason, sli",
+        [
+            ("ok", "good"),
+            ("overloaded", "bad"),
+            ("breaker_open", "bad"),
+            ("draining", "bad"),
+            ("engine_error", "bad"),
+            ("timeout", "bad"),
+            ("partial_stream", "bad"),
+            ("invalid", "excluded"),
+            ("client_cancelled", "excluded"),
+            ("never_heard_of_it", "bad"),
+        ],
+    )
+    def test_each_reason_has_one_sli_class(self, reason, sli):
+        assert classify_http(reason) == sli
+
+    def test_healthy_responses_give_zero_burn_and_no_bad_series(self):
+        accounting = SLOAccounting()
+        for _ in range(30):
+            accounting.record_http("ok")
+        assert accounting.http_availability_burn() == 0.0
+        assert accounting.report()["http_availability"] == 1.0
+
+    def test_breaker_open_503s_count_against_client_availability(self):
+        accounting = SLOAccounting()
+        for _ in range(20):
+            accounting.record_http("ok")
+        accounting.record_http("breaker_open")
+        # 1 bad of 21 eligible against 1% allowed: burn = (1/21) / 0.01.
+        assert accounting.http_unavailable == 1
+        assert accounting.http_availability_burn() == pytest.approx((1 / 21) / 0.01)
+
+    def test_invalid_and_cancelled_requests_never_enter_the_sli(self):
+        accounting = SLOAccounting()
+        for _ in range(10):
+            accounting.record_http("invalid")
+            accounting.record_http("client_cancelled")
+        report = accounting.report()
+        assert report["http_eligible"] == 0
+        assert report["http_excluded"] == 20
+        assert report["http_availability"] is None
+        assert report["http_availability_burn"] is None
+
+    def test_engine_availability_is_reported_independently_of_http(self):
+        accounting = SLOAccounting()
+        accounting.record_outcome("completed", 0.1)
+        accounting.record_http("overloaded")
+        report = accounting.report()
+        assert report["availability"] == 1.0
+        assert report["http_availability"] == 0.0
+
+    def test_goodput_needs_completion_and_the_latency_objective(self):
+        accounting = SLOAccounting(SLOPolicy(latency_threshold_seconds=1.0))
+        accounting.record_outcome("completed", 0.5)
+        accounting.record_outcome("completed", 3.0)
+        accounting.record_outcome("failed")
+        accounting.record_outcome("timeout")
+        assert accounting.goodput_requests == 1

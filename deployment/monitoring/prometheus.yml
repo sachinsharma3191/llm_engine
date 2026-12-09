@@ -10,3 +10,8 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["backend:8000"]
+  # The gateway's client-facing SLI. Needs the gateway running at this address.
+  - job_name: gateway
+    metrics_path: /gateway/metrics
+    static_configs:
+      - targets: ["gateway:8080"]
