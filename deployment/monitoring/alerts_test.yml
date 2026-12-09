@@ -1,0 +1,86 @@
+# promtool unit tests for alerts.yml. Run with:
+#   docker run --rm -v "$PWD/deployment/monitoring:/m" --entrypoint promtool \
+#     prom/prometheus:v3.5.0 test rules /m/alerts_test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Healthy traffic with the failure series never created must give zero burn.
+  - name: healthy_traffic_without_failure_series_has_zero_burn
+    interval: 1m
+    input_series:
+      - series: 'engine_requests_total{outcome="completed"}'
+        values: '0+10x30'
+      - series: 'engine_http_outcomes_total{sli="good",reason="ok"}'
+        values: '0+10x30'
+    promql_expr_test:
+      - expr: engine:availability_burn:5m
+        eval_time: 25m
+        exp_samples:
+          - labels: 'engine:availability_burn:5m{}'
+            value: 0
+      - expr: engine:availability_burn:1h
+        eval_time: 25m
+        exp_samples:
+          - labels: 'engine:availability_burn:1h{}'
+            value: 0
+      - expr: engine:http_availability_burn:5m
+        eval_time: 25m
+        exp_samples:
+          - labels: 'engine:http_availability_burn:5m{}'
+            value: 0
+      - expr: engine:http_availability_burn:1h
+        eval_time: 25m
+        exp_samples:
+          - labels: 'engine:http_availability_burn:1h{}'
+            value: 0
+
+  # No eligible traffic at all: the burn must be undefined (no sample), not zero or NaN.
+  - name: no_eligible_traffic_leaves_burn_undefined
+    interval: 1m
+    input_series:
+      - series: 'engine_requests_total{outcome="completed"}'
+        values: '0x30'
+      - series: 'engine_http_outcomes_total{sli="good",reason="ok"}'
+        values: '0x30'
+    promql_expr_test:
+      - expr: engine:availability_burn:5m
+        eval_time: 25m
+        exp_samples: []
+      - expr: engine:http_availability_burn:5m
+        eval_time: 25m
+        exp_samples: []
+
+  # Half of client-visible responses are breaker-open 503s. That is 50x burn, which
+  # must page once both the 1h and 5m windows agree and the event gate is met.
+  - name: sustained_breaker_refusals_page_client_availability
+    interval: 1m
+    input_series:
+      - series: 'engine_http_outcomes_total{sli="good",reason="ok"}'
+        values: '0+1x30'
+      - series: 'engine_http_outcomes_total{sli="bad",reason="breaker_open"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: EngineClientAvailabilityFastBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: Client-visible availability (HTTP, including breaker and overload refusals) is burning 14.4 times too fast over 1h and 5m.
+
+  # Healthy traffic must not raise any availability alert.
+  - name: healthy_traffic_raises_no_availability_alert
+    interval: 1m
+    input_series:
+      - series: 'engine_http_outcomes_total{sli="good",reason="ok"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: EngineClientAvailabilityFastBurn
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: EngineClientAvailabilitySlowBurn
+        exp_alerts: []

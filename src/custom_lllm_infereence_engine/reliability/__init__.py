@@ -9,7 +9,7 @@ from .service import (
     ReliableService,
     ServiceConfig,
 )
-from .slo import SLOAccounting, SLOPolicy, burn_rate, budget_remaining
+from .slo import SLOAccounting, SLOPolicy, burn_rate, budget_remaining, classify_http
 
 __all__ = [
     "BreakerConfig",
@@ -26,6 +26,7 @@ __all__ = [
     "TransientError",
     "burn_rate",
     "budget_remaining",
+    "classify_http",
     "liveness",
     "readiness",
 ]

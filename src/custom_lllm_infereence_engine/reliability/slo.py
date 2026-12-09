@@ -18,6 +18,28 @@ service does not page on one bad request.
 
 from dataclasses import dataclass, field
 
+# Client-visible (HTTP boundary) classification of every response the API produces.
+# "good" and "bad" enter the availability SLI; "excluded" never does.
+#   excluded: the client asked for it (invalid input, cancelled stream), so the
+#             service is not at fault and the request says nothing about availability.
+HTTP_REASON_SLI: dict[str, str] = {
+    "ok": "good",
+    "invalid": "excluded",
+    "client_cancelled": "excluded",
+    "overloaded": "bad",
+    "breaker_open": "bad",
+    "draining": "bad",
+    "engine_error": "bad",
+    "timeout": "bad",
+    "partial_stream": "bad",
+    "switching_model": "bad",
+}
+
+
+def classify_http(reason: str) -> str:
+    """Map a client-visible outcome to good, bad or excluded. Unknown reasons count as bad."""
+    return HTTP_REASON_SLI.get(reason, "bad")
+
 
 @dataclass(frozen=True)
 class SLOPolicy:
@@ -72,6 +94,10 @@ class SLOAccounting:
     latency_slow: int = 0
     shed: int = 0
     cancelled: int = 0
+    goodput_requests: int = 0
+    http_eligible: int = 0
+    http_unavailable: int = 0
+    http_excluded: int = 0
 
     def record_outcome(self, outcome: str, latency_seconds: float | None = None) -> None:
         if outcome == "cancelled":
@@ -89,6 +115,27 @@ class SLOAccounting:
             self.latency_eligible += 1
             if latency_seconds > self.policy.latency_threshold_seconds:
                 self.latency_slow += 1
+            else:
+                # Goodput: completed and within the latency objective.
+                self.goodput_requests += 1
+
+    def record_http(self, reason: str) -> None:
+        """Count one client-visible response at the HTTP boundary."""
+        sli = classify_http(reason)
+        if sli == "excluded":
+            self.http_excluded += 1
+            return
+        self.http_eligible += 1
+        if sli == "bad":
+            self.http_unavailable += 1
+
+    def http_availability_burn(self) -> float | None:
+        return burn_rate(
+            self.http_unavailable,
+            self.http_eligible,
+            self.policy.availability_allowed,
+            self.policy.min_events,
+        )
 
     def availability_burn(self) -> float | None:
         return burn_rate(
@@ -137,4 +184,15 @@ class SLOAccounting:
             "latency_budget_remaining": self.latency_budget_remaining(),
             "shed": self.shed,
             "cancelled": self.cancelled,
+            "goodput_requests": self.goodput_requests,
+            "http_eligible": self.http_eligible,
+            "http_unavailable": self.http_unavailable,
+            "http_excluded": self.http_excluded,
+            "http_availability": (
+                None
+                if self.http_eligible == 0
+                else 1.0 - self.http_unavailable / self.http_eligible
+            ),
+            "http_availability_burn": self.http_availability_burn(),
         }
+

@@ -375,7 +375,9 @@ def create_app(
 
     @app.get("/metrics")
     async def metrics():
-        return PlainTextResponse(runtime().bundle.service.registry.render())
+        service = runtime().bundle.service
+        service.refresh_process_gauges()
+        return PlainTextResponse(service.registry.render())
 
     def build_request(text: str, body) -> InferenceRequest:
         if len(text) > settings.max_prompt_chars:
@@ -403,9 +405,18 @@ def create_app(
 
     async def admit(body, text: str):
         """Take a concurrency slot and submit. The caller releases the slot when the response ends."""
-        current = runtime()
+        try:
+            current = runtime()
+        except ApiError:
+            # Inference refused while the model is switching: a client-visible failure of
+            # the engine service. Other routes share runtime() and are not counted here.
+            if state["runtime"] is not None:
+                state["runtime"].bundle.service.record_http("switching_model")
+            raise
+        service = current.bundle.service
         semaphore = state["semaphore"]
         if semaphore.locked():
+            service.record_http("overloaded")
             raise ApiError(429, "overloaded", "too many concurrent requests")
         await semaphore.acquire()
         try:
@@ -419,19 +430,24 @@ def create_app(
             )
         except QueueFullError as exc:
             semaphore.release()
+            service.record_http("overloaded")
             raise ApiError(429, "overloaded", str(exc)) from exc
         except BreakerOpenError as exc:
             semaphore.release()
+            service.record_http("breaker_open")
             raise ApiError(503, "breaker_open", str(exc)) from exc
         except NotAcceptingError as exc:
             semaphore.release()
+            service.record_http("draining")
             raise ApiError(503, "draining", str(exc)) from exc
-        except ApiError:
+        except ApiError as exc:
             semaphore.release()
+            service.record_http("engine_error" if exc.status >= 500 else "invalid")
             raise
         except ValueError as exc:
             # Prompt plus requested reply does not fit the model's context. A client error, not a crash.
             semaphore.release()
+            service.record_http("invalid")
             raise ApiError(400, "context_exceeded", str(exc)) from exc
         except BaseException:
             semaphore.release()
@@ -464,6 +480,7 @@ def create_app(
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )
         finished = False
+        service = current.bundle.service
         try:
             tokens: list[int] = []
             parts: list[str] = []
@@ -474,6 +491,7 @@ def create_app(
                 except asyncio.TimeoutError:
                     await current.cancel(req_id)
                     finished = True
+                    service.record_http("timeout")
                     raise ApiError(
                         504, "timeout", "no progress within the idle timeout"
                     )
@@ -488,10 +506,13 @@ def create_app(
         finally:
             if not finished:
                 current.cancel_nowait(req_id)  # the client went away mid-request
+                service.record_http("client_cancelled")
             _forget(getattr(body, "chat_id", None), req_id)
             semaphore.release()
         if reason is FinishReason.FAILED:
+            service.record_http("engine_error")
             raise ApiError(500, "engine_error", error or "generation failed")
+        service.record_http("ok")
         prompt_tokens = len(current.bundle.tokenizer.encode(text).input_ids)
         choices = [
             {
@@ -528,6 +549,7 @@ def create_app(
         finally:
             if not stream.finished:
                 current.cancel_nowait(req_id)
+                current.bundle.service.record_http("client_cancelled")
             _forget(chat_id, req_id)
             semaphore.release()
 
@@ -538,6 +560,8 @@ def create_app(
             return f"{prefix}data: {data}\n\n"
 
         idle = settings.stream_idle_timeout_seconds
+        service = current.bundle.service
+        emitted = 0
         while True:
             try:
                 item = await asyncio.wait_for(stream.queue.get(), timeout=idle)
@@ -546,6 +570,7 @@ def create_app(
                 # so the browser is told, instead of waiting on a connection forever.
                 stream.finished = True
                 current.cancel_nowait(req_id)
+                service.record_http("partial_stream" if emitted else "timeout")
                 yield frame(
                     {
                         "type": "timeout",
@@ -556,6 +581,7 @@ def create_app(
                 yield frame("[DONE]")
                 return
             if item[0] == "token":
+                emitted += 1
                 if item[2]:
                     chunk_choice = {
                         "index": 0,
@@ -582,11 +608,13 @@ def create_app(
             _, reason, tail, error = item
             stream.finished = True
             if reason is FinishReason.FAILED:
+                service.record_http("partial_stream" if emitted else "engine_error")
                 yield frame(
                     {"type": "engine_error", "message": error or "generation failed"},
                     event="error",
                 )
             else:
+                service.record_http("ok")
                 final_choice = {
                     "index": 0,
                     "text": tail,

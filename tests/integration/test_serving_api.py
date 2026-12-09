@@ -276,6 +276,43 @@ class TestContract:
         text = client.get("/metrics").text
         assert 'engine_requests_total{outcome="completed"}' in text
 
+    def test_healthy_traffic_has_good_responses_and_no_bad_series(self, client):
+        for _ in range(3):
+            client.post("/v1/completions", json={"prompt": PROMPT, "max_tokens": 2})
+        text = client.get("/metrics").text
+        assert 'engine_http_outcomes_total{sli="good",reason="ok"} 3' in text
+        # Healthy traffic never creates the failure series, so it cannot read as a burn.
+        assert 'sli="bad"' not in text
+        assert "engine_process_peak_rss_bytes" in text
+
+    def test_breaker_open_503_is_refused_and_counted_against_availability(self, client):
+        from custom_lllm_infereence_engine.reliability import BreakerState
+
+        service = client.app.state.engine["runtime"].bundle.service
+        breaker = service._breaker
+        for _ in range(service._config.breaker.failure_threshold):
+            breaker.record_failure()
+        assert breaker.state is BreakerState.OPEN
+        refused = client.post("/v1/completions", json={"prompt": PROMPT, "max_tokens": 2})
+        assert refused.status_code == 503
+        assert refused.json()["error"]["type"] == "breaker_open"
+        text = client.get("/metrics").text
+        assert 'engine_http_outcomes_total{sli="bad",reason="breaker_open"} 1' in text
+        assert service.slo.report()["http_unavailable"] == 1
+
+    def test_inference_refused_during_a_model_switch_counts_against_availability(
+        self, client
+    ):
+        client.app.state.engine["switching"] = True
+        try:
+            refused = client.post("/v1/completions", json={"prompt": PROMPT, "max_tokens": 2})
+        finally:
+            client.app.state.engine["switching"] = False
+        assert refused.status_code == 503
+        assert refused.json()["error"]["type"] == "switching_model"
+        text = client.get("/metrics").text
+        assert 'engine_http_outcomes_total{sli="bad",reason="switching_model"} 1' in text
+
     @pytest.mark.parametrize(
         "body",
         [
@@ -377,6 +414,11 @@ class TestConcurrencyAndDisconnect:
                     )
                     assert refused.status_code == 429
                     assert refused.json()["error"]["type"] == "overloaded"
+                    shed = http.get("/metrics").text
+                    assert (
+                        'engine_http_outcomes_total{sli="bad",reason="overloaded"} 1'
+                        in shed
+                    )
                 ok = http.post(
                     "/v1/completions", json={"prompt": PROMPT, "max_tokens": 2}
                 )

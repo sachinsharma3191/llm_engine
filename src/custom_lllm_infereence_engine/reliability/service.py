@@ -9,7 +9,13 @@ anything.
 """
 
 import dataclasses
+import sys
 from dataclasses import dataclass, field
+
+try:  # POSIX only; the process gauges are simply absent elsewhere.
+    import resource
+except ImportError:  # pragma: no cover
+    resource = None
 
 from custom_lllm_infereence_engine.engine.runtime.engine import FinishReason
 from custom_lllm_infereence_engine.engine.runtime.request import InferenceRequest
@@ -23,6 +29,7 @@ from custom_lllm_infereence_engine.observability import EventLog, Registry
 from .breaker import BreakerConfig, BreakerState, CircuitBreaker
 from .health import HealthState, liveness, readiness
 from .retry import RetryPolicy
+from .slo import SLOAccounting, SLOPolicy, classify_http
 
 
 class NotAcceptingError(RuntimeError):
@@ -40,6 +47,7 @@ class ServiceConfig:
     drain_timeout_seconds: float = 30.0
     max_attempts: int = 2
     breaker: BreakerConfig = field(default_factory=BreakerConfig)
+    slo: SLOPolicy = field(default_factory=SLOPolicy)
 
 
 @dataclass
@@ -49,7 +57,10 @@ class _Tracked:
     deadline_at: float | None
     submitted_at: float
     attempt: int = 1
+    admitted_at: float | None = None
     first_token_at: float | None = None
+    last_token_at: float | None = None
+    tokens: int = 0
 
 
 @dataclass
@@ -65,6 +76,9 @@ class ReliableService:
     LATENCY_BUCKETS = (0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 30.0)
     TTFT_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
     TPOT_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0)
+    QUEUE_BUCKETS = (0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 30.0)
+    ITL_BUCKETS = (0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0)
+    FINISH_BUCKETS = (0.0001, 0.001, 0.005, 0.01, 0.05, 0.1, 0.5)
 
     def __init__(
         self,
@@ -129,6 +143,43 @@ class ReliableService:
             "Mean time per output token after the first, for completed requests",
             self.TPOT_BUCKETS,
         )
+        # Engine-observed timing. Observation point: the moment ``step`` returns to the
+        # service, which is the earliest the service can see a token. Clock: the injected
+        # service clock, so every duration here is a difference of one clock's readings.
+        self._queue_delay = self.registry.histogram(
+            "engine_queue_delay_seconds",
+            "Submission to admission into the running batch",
+            self.QUEUE_BUCKETS,
+        )
+        self._itl = self.registry.histogram(
+            "engine_itl_seconds",
+            "Gap between consecutive generated tokens as observed by the service",
+            self.ITL_BUCKETS,
+        )
+        self._finish_gap = self.registry.histogram(
+            "engine_finish_after_last_token_seconds",
+            "Last generated token to terminal event, for completed requests",
+            self.FINISH_BUCKETS,
+        )
+        self._generated = self.registry.counter(
+            "engine_generated_tokens_total", "Generated tokens emitted by the engine"
+        )
+        self._good = self.registry.counter(
+            "engine_good_requests_total",
+            "Completed requests within the latency objective (goodput numerator)",
+        )
+        self._http = self.registry.counter(
+            "engine_http_outcomes_total",
+            "Client-visible responses by SLI class and reason",
+            ("sli", "reason"),
+        )
+        self._proc_cpu = self.registry.gauge(
+            "engine_process_cpu_seconds", "User plus system CPU time of this process"
+        )
+        self._proc_rss = self.registry.gauge(
+            "engine_process_peak_rss_bytes", "Peak resident set size of this process"
+        )
+        self.slo = SLOAccounting(self._config.slo)
         self._breaker_state = self.registry.gauge(
             "engine_breaker_state",
             "1 for the current circuit breaker state, 0 for the others",
@@ -163,15 +214,18 @@ class ReliableService:
     ) -> None:
         if self._state is not HealthState.READY:
             self._rejected.inc(reason="not_accepting")
+            self.slo.record_outcome("rejected")
             raise NotAcceptingError(f"service is {self._state.value}")
         if not self._breaker.allow():
             self._rejected.inc(reason="breaker_open")
+            self.slo.record_outcome("rejected")
             raise BreakerOpenError("engine breaker is open after repeated failures")
         try:
             self._scheduler.submit(request, seed=seed)
         except QueueFullError:
             self._breaker.record_neutral()
             self._rejected.inc(reason="queue_full")
+            self.slo.record_outcome("rejected")
             raise
         except (ValueError, TypeError):
             self._breaker.record_neutral()
@@ -208,8 +262,12 @@ class ReliableService:
         """Run one scheduler iteration. Returns token events, then every terminal event."""
         now = self._clock()
         self._expire_deadlines(now)
+        # Admission happens inside the scheduler step. Stamping it at the start of the step
+        # ends the queue wait before prefill, so prefill is not counted as queueing.
+        step_started = self._clock()
         events = list(self._scheduler.step())
         self._last_progress = self._clock()
+        self._observe_admissions(step_started)
         for event in events:
             if isinstance(event, FinishEvent):
                 self._on_finish(event)
@@ -279,12 +337,25 @@ class ReliableService:
             self._errors.inc(kind="permanent")
         self._terminate(rid, event.reason)
 
+    def _observe_admissions(self, now: float) -> None:
+        for rid, tracked in self._tracked.items():
+            if tracked.admitted_at is None and self._scheduler.is_active(rid):
+                tracked.admitted_at = now
+                self._queue_delay.observe(now - tracked.submitted_at)
+
     def _on_token(self, rid: str) -> None:
         tracked = self._tracked.get(rid)
-        if tracked is not None and tracked.first_token_at is None:
-            now = self._clock()
+        if tracked is None:
+            return
+        now = self._clock()
+        if tracked.first_token_at is None:
             tracked.first_token_at = now
             self._ttft.observe(now - tracked.submitted_at)
+        else:
+            self._itl.observe(now - tracked.last_token_at)
+        tracked.last_token_at = now
+        tracked.tokens += 1
+        self._generated.inc()
 
     def _expire_deadlines(self, now: float) -> None:
         for rid, tracked in list(self._tracked.items()):
@@ -326,13 +397,23 @@ class ReliableService:
             self._breaker.record_success()
         else:
             self._breaker.record_neutral()
+        now = self._clock()
+        latency = None if tracked is None else now - tracked.submitted_at
         if tracked is not None:
-            now = self._clock()
-            self._latency.observe(now - tracked.submitted_at, outcome=outcome)
-            if outcome == "completed" and tracked.first_token_at is not None:
-                generated = len(self._scheduler.results[rid].generated_token_ids)
-                if generated > 1:
-                    self._tpot.observe((now - tracked.first_token_at) / (generated - 1))
+            self._latency.observe(latency, outcome=outcome)
+            if outcome == "completed" and tracked.last_token_at is not None:
+                # TPOT spans first to last token; the finish event comes later and is
+                # reported separately so teardown cannot inflate the per-token time.
+                self._finish_gap.observe(now - tracked.last_token_at)
+                if tracked.tokens > 1:
+                    self._tpot.observe(
+                        (tracked.last_token_at - tracked.first_token_at)
+                        / (tracked.tokens - 1)
+                    )
+        self.slo.record_outcome(outcome, latency)
+        if outcome == "completed" and latency is not None:
+            if latency <= self._config.slo.latency_threshold_seconds:
+                self._good.inc()
         self._log.event(
             "terminal", request_id=rid, reason=reason.value, outcome=outcome
         )
@@ -429,6 +510,21 @@ class ReliableService:
             self._breaker_state.set(
                 1.0 if state is self._breaker.state else 0.0, state=state.value
             )
+
+    def record_http(self, reason: str) -> None:
+        """Count one client-visible response. Called by the API layer for every response."""
+        self._http.inc(sli=classify_http(reason), reason=reason)
+        self.slo.record_http(reason)
+
+    def refresh_process_gauges(self) -> None:
+        """Sample process CPU and peak RSS. Called at scrape time, not on the request path."""
+        if resource is None:  # pragma: no cover
+            return
+        usage = resource.getrusage(resource.RUSAGE_SELF)
+        self._proc_cpu.set(usage.ru_utime + usage.ru_stime)
+        # ru_maxrss is bytes on macOS and kilobytes elsewhere.
+        scale = 1 if sys.platform == "darwin" else 1024
+        self._proc_rss.set(usage.ru_maxrss * scale)
 
     def _refresh_gauges(self) -> None:
         kv = self._scheduler._kv.allocator.counts()
