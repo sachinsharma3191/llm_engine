@@ -118,7 +118,7 @@ class TestDeploymentWiring:
             compose["services"]["frontend"]["depends_on"]["backend"]["condition"]
             == "service_healthy"
         )
-        assert set(compose["volumes"]) == {"hf-cache", "state-db-data"}
+        assert set(compose["volumes"]) == {"hf-cache", "state-db-data", "engine-reports"}
         assert "model-service" in compose["services"]
         assert compose["services"]["backend"]["depends_on"]["model-service"]["condition"] == "service_healthy"
 

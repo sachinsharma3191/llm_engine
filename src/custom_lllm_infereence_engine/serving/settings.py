@@ -45,6 +45,10 @@ class ServingSettings:
     reports_dir: str | None = "var/reports"
     # Seconds between history samples. 0 disables the sampler (history still reads).
     report_sample_seconds: float = 10.0
+    # Where operators open the observability tools. None means not deployed here.
+    prometheus_url: str | None = None
+    grafana_url: str | None = None
+    langfuse_url: str | None = None
 
     def __post_init__(self) -> None:
         if self.report_sample_seconds < 0:
@@ -106,4 +110,7 @@ class ServingSettings:
             report_sample_seconds=read(
                 "REPORT_SAMPLE_SECONDS", float, base.report_sample_seconds
             ),
+            prometheus_url=read("PROMETHEUS_URL", str, base.prometheus_url),
+            grafana_url=read("GRAFANA_URL", str, base.grafana_url),
+            langfuse_url=read("LANGFUSE_URL", str, base.langfuse_url),
         )

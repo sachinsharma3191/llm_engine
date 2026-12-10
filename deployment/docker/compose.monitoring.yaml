@@ -1,5 +1,21 @@
-# Adds Prometheus scraping the backend's /metrics and loading the alert rules.
+# Monitoring overlay: Prometheus scrapes the engine and loads the alert rules,
+# Grafana shows the provisioned engine dashboard, and Langfuse runs alongside
+# for trace review.
+#
+#   docker compose -f deployment/docker/compose.yaml -f deployment/docker/compose.monitoring.yaml up -d --wait
+#
+# URLs (host ports, overridable in .env):
+#   Prometheus  http://localhost:${PROMETHEUS_PORT:-9090}
+#   Grafana     http://localhost:${GRAFANA_PORT:-3002}   (admin / GRAFANA_ADMIN_PASSWORD)
+#   Langfuse    http://localhost:${LANGFUSE_PORT:-3001}
 services:
+  # Tells the model service where operators open each tool (shown by /v1/observability/links).
+  model-service:
+    environment:
+      ENGINE_PROMETHEUS_URL: http://localhost:${PROMETHEUS_PORT:-9090}
+      ENGINE_GRAFANA_URL: http://localhost:${GRAFANA_PORT:-3002}
+      ENGINE_LANGFUSE_URL: http://localhost:${LANGFUSE_PORT:-3001}
+
   prometheus:
     image: prom/prometheus:v3.5.0
     command:
@@ -13,3 +29,57 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:11.6.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in deployment/docker/.env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3002}:3000"
+    depends_on:
+      prometheus:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  langfuse-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: ${LANGFUSE_DB_PASSWORD:?set LANGFUSE_DB_PASSWORD in deployment/docker/.env}
+      POSTGRES_DB: langfuse
+    volumes:
+      - langfuse-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langfuse -d langfuse"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  langfuse:
+    image: langfuse/langfuse:2
+    environment:
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:?set LANGFUSE_DB_PASSWORD in deployment/docker/.env}@langfuse-db:5432/langfuse
+      NEXTAUTH_URL: http://localhost:${LANGFUSE_PORT:-3001}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?set LANGFUSE_NEXTAUTH_SECRET in deployment/docker/.env}
+      SALT: ${LANGFUSE_SALT:?set LANGFUSE_SALT in deployment/docker/.env}
+      TELEMETRY_ENABLED: "false"
+    ports:
+      - "${LANGFUSE_PORT:-3001}:3000"
+    depends_on:
+      langfuse-db:
+        condition: service_healthy
+
+volumes:
+  grafana-data: {}
+  langfuse-db-data: {}

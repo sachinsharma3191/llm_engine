@@ -428,6 +428,17 @@ def create_app(
         service.refresh_process_gauges()
         return PlainTextResponse(service.registry.render())
 
+    @app.get("/v1/observability/links")
+    async def observability_links():
+        """Where the monitoring tools live. A null entry means that tool is not deployed."""
+        return {
+            "prometheus": settings.prometheus_url,
+            "grafana": settings.grafana_url,
+            "langfuse": settings.langfuse_url,
+            "metrics": "/metrics",
+            "reports": "/v1/reports",
+        }
+
     @app.get("/v1/reports")
     async def reports_index():
         return {"reports": list(REPORT_NAMES)}
