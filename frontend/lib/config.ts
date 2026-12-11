@@ -25,3 +25,8 @@ export function adminToken(): string | undefined {
 export function modelControlAllowed(): boolean {
   return process.env.ENGINE_ALLOW_MODEL_CONTROL === "1";
 }
+
+/** Load tests drive real traffic at the engine, so they are off unless the operator turns them on. */
+export function loadtestAllowed(): boolean {
+  return process.env.ENGINE_ALLOW_LOADTEST === "1";
+}

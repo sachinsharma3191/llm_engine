@@ -139,6 +139,7 @@ services:
       # Server-side only: the console uses this to act for the operator on model control.
       ENGINE_ADMIN_TOKEN: ${ENGINE_ADMIN_TOKEN:-}
       ENGINE_ALLOW_MODEL_CONTROL: ${ENGINE_ALLOW_MODEL_CONTROL:-1}
+      ENGINE_ALLOW_LOADTEST: ${ENGINE_ALLOW_LOADTEST:-0}
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
     depends_on:

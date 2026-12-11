@@ -24,6 +24,8 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
+from pathlib import Path
+
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
@@ -48,6 +50,8 @@ from custom_lllm_infereence_engine.reliability import BreakerOpenError, NotAccep
 from .runtime import EngineRuntime, ServiceBundle
 from custom_lllm_infereence_engine.observability import Registry
 
+from custom_lllm_infereence_engine.performance_toolkit.loadtest import LoadTestError
+from .loadtests import LoadTestBusy, LoadTestRunner
 from .schemas import ChatCompletionRequest, ChatEndRequest, CompletionRequest
 from .settings import ServingSettings
 
@@ -409,6 +413,48 @@ def create_app(
             raise ApiError(404, "not_found", "admin endpoints are disabled")
         if token != settings.admin_token:
             raise ApiError(401, "unauthorized", "missing or invalid admin token")
+
+    loadtests = LoadTestRunner(
+        Path(settings.reports_dir or "var/reports") / "loadtests", settings.loadtest_target
+    )
+
+    @app.post("/admin/loadtests", status_code=202)
+    async def start_loadtest(request: Request):
+        """Start one load test in the background. One at a time; the result is read back by id."""
+        admin_guard(request.headers.get("x-admin-token"))
+        try:
+            body = await request.json()
+        except ValueError:
+            raise ApiError(400, "invalid_request", "the body must be JSON") from None
+        if not isinstance(body, dict):
+            raise ApiError(400, "invalid_request", "the body must be a JSON object")
+        try:
+            return loadtests.start(body)
+        except LoadTestError as exc:
+            raise ApiError(422, "invalid_loadtest", str(exc)) from None
+        except LoadTestBusy as exc:
+            raise ApiError(409, "busy", str(exc)) from None
+
+    @app.get("/admin/loadtests")
+    async def list_loadtests(request: Request):
+        admin_guard(request.headers.get("x-admin-token"))
+        return {"runs": loadtests.list()}
+
+    @app.get("/admin/loadtests/{run_id}")
+    async def get_loadtest(run_id: str, request: Request):
+        admin_guard(request.headers.get("x-admin-token"))
+        status = loadtests.status(run_id)
+        if status is None:
+            raise ApiError(404, "not_found", "unknown load test")
+        return status
+
+    @app.get("/admin/loadtests/{run_id}/summary")
+    async def loadtest_summary(run_id: str, request: Request):
+        admin_guard(request.headers.get("x-admin-token"))
+        text = loadtests.summary(run_id)
+        if text is None:
+            raise ApiError(404, "not_found", "no summary for this load test")
+        return PlainTextResponse(text, media_type="text/markdown")
 
     @app.post("/admin/drain")
     async def drain(request: Request):

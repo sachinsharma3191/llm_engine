@@ -138,8 +138,8 @@ def free_port() -> int:
 
 class ServerThread:
 
-    def __init__(self, app):
-        self.port = free_port()
+    def __init__(self, app, port: int | None = None):
+        self.port = port or free_port()
         self.server = uvicorn.Server(
             uvicorn.Config(
                 app,

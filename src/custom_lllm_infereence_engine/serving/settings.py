@@ -56,6 +56,8 @@ class ServingSettings:
     langfuse_secret_key: str | None = field(default=None, repr=False)
     # OTLP/HTTP collector base URL for request spans. None disables span export.
     otel_endpoint: str | None = None
+    # Where load tests send traffic: the engine's own address. Admin routes run in this process.
+    loadtest_target: str = "http://127.0.0.1:8000"
 
     def __post_init__(self) -> None:
         if self.report_sample_seconds < 0:
@@ -125,4 +127,5 @@ class ServingSettings:
             langfuse_public_key=read("LANGFUSE_PUBLIC_KEY", str, base.langfuse_public_key),
             langfuse_secret_key=read("LANGFUSE_SECRET_KEY", str, base.langfuse_secret_key),
             otel_endpoint=read("OTEL_ENDPOINT", str, base.otel_endpoint),
+            loadtest_target=read("LOADTEST_TARGET", str, base.loadtest_target),
         )

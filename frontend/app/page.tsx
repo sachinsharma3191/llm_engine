@@ -486,6 +486,7 @@ export default function Page() {
         <div className="sidebar-foot">
           <Link href="/models">Models</Link>
           <Link href="/reports">Reports</Link>
+          <Link href="/admin">Admin</Link>
         </div>
       </aside>
 
