@@ -1396,3 +1396,19 @@ table.jobs {
 .lt-chip-ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
 .lt-chip-warn { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 .lt-link { color: var(--accent); font-size: 14px; font-weight: 600; }
+
+/* Top-bar links (Settings) ---------------------------------------------- */
+.top-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 13px;
+  text-decoration: none;
+  box-shadow: var(--shadow);
+}
+.top-link:hover { border-color: var(--accent); color: var(--accent); }

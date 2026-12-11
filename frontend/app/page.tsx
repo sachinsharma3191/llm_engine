@@ -488,10 +488,6 @@ export default function Page() {
             </div>
           ))}
         </nav>
-        <div className="sidebar-foot">
-          <Link href="/models">Models</Link>
-          <Link href="/settings">Settings</Link>
-        </div>
       </aside>
 
       <section className="chat-main">
@@ -541,6 +537,9 @@ export default function Page() {
             <span role="status" aria-live="polite" className={`pill pill-${running ? "streaming" : selectedReady ? "done" : "idle"}`}>
               {statusText}
             </span>
+            <Link className="top-link" href="/settings" aria-label="Settings">
+              <span aria-hidden>⚙</span> Settings
+            </Link>
           </div>
         </header>
 
