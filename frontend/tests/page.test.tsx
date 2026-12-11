@@ -477,7 +477,6 @@ describe("chat thread", () => {
     typeAndSend("long question");
     await waitFor(() => expect(screen.getByText("still going")).toBeTruthy());
     expect((screen.getByLabelText("Model") as HTMLSelectElement).disabled).toBe(false);
-    expect((screen.getByLabelText("Temperature") as HTMLInputElement).disabled).toBe(false);
     expect((screen.getByRole("button", { name: /Delete chat/ }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: /New chat/ }));
     await waitFor(() => expect(screen.getByText(/Answering in/)).toBeTruthy());

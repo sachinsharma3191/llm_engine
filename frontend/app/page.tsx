@@ -7,6 +7,7 @@ import { type CatalogModel, fetchCatalog, jobStatus, startJob } from "@/lib/cata
 import { endChat, generate } from "@/lib/client";
 import { CONTINUE_CHUNK, MAX_ROUNDS, estimateBudget } from "@/lib/budget";
 import { validateInputs } from "@/lib/validation";
+import { DEFAULT_TEMPERATURE, readTemperature } from "@/lib/preferences";
 import {
   type ChatTurn,
   type Message,
@@ -66,7 +67,11 @@ export default function Page() {
   const [loadingModel, setLoadingModel] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [temperature, setTemperature] = useState(0.7);
+  const [temperature, setTemperature] = useState(DEFAULT_TEMPERATURE);
+  // Read the admin setting once the page is in the browser (storage is unavailable during render).
+  useEffect(() => {
+    setTemperature(readTemperature(window.localStorage));
+  }, []);
 
   /** Keeps the latest threads in a ref, so streams and handlers never read stale state. */
   const commit = useCallback((next: Thread[]) => {
@@ -485,8 +490,7 @@ export default function Page() {
         </nav>
         <div className="sidebar-foot">
           <Link href="/models">Models</Link>
-          <Link href="/reports">Reports</Link>
-          <Link href="/admin">Admin</Link>
+          <Link href="/settings">Settings</Link>
         </div>
       </aside>
 
@@ -537,15 +541,6 @@ export default function Page() {
             <span role="status" aria-live="polite" className={`pill pill-${running ? "streaming" : selectedReady ? "done" : "idle"}`}>
               {statusText}
             </span>
-            <details className="settings-menu">
-              <summary>Settings</summary>
-              <div className="settings-body">
-                <div>
-                  <label htmlFor="temperature">Temperature</label>
-                  <input id="temperature" type="number" min={0} max={2} step={0.1} value={temperature} onChange={(event) => setTemperature(Number(event.target.value))} />
-                </div>
-              </div>
-            </details>
           </div>
         </header>
 
