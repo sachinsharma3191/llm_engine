@@ -16,8 +16,8 @@ RUN uv sync --locked --no-dev --extra serving --no-editable
 
 FROM python:3.13-slim AS runtime
 RUN useradd --create-home --uid 10001 engine \
- && mkdir -p /home/engine/.cache/huggingface \
- && chown -R engine:engine /home/engine/.cache
+ && mkdir -p /home/engine/.cache/huggingface /home/engine/var/reports \
+ && chown -R engine:engine /home/engine/.cache /home/engine/var
 COPY --from=build /app/.venv /app/.venv
 COPY --from=build /app/src /app/src
 ENV PATH="/app/.venv/bin:$PATH" \

@@ -1,5 +1,7 @@
 """Default runtime builder: loads a real checkpoint and wires the engine stack."""
 
+import time
+
 import torch
 
 from custom_lllm_infereence_engine.engine.memory import KVCacheManager, KVCacheSpec
@@ -15,6 +17,9 @@ from custom_lllm_infereence_engine.engine.tokenizer import (
     TokenizerManager,
 )
 from custom_lllm_infereence_engine.observability import EventLog, Registry
+from custom_lllm_infereence_engine.observability.runtime_metrics import RuntimeMetrics
+from custom_lllm_infereence_engine.observability.otel import RequestSpans
+from custom_lllm_infereence_engine.observability.tracing import LangfuseExporter
 from custom_lllm_infereence_engine.reliability import ReliableService, ServiceConfig
 
 from .runtime import ServiceBundle
@@ -27,12 +32,28 @@ _DTYPES = {
 }
 
 
+def _fan_out(sinks):
+    """Each sink gets every terminal record. One failing sink does not stop the others."""
+
+    def emit(record: dict) -> None:
+        for sink in sinks:
+            try:
+                sink(record)
+            except Exception:  # noqa: BLE001 - tracing never reaches the request path
+                pass
+
+    return emit
+
+
 def build_default_bundle(settings: ServingSettings) -> ServiceBundle:
     device = (
         torch.device(settings.device)
         if settings.device
         else DeviceManager.detect_device()
     )
+    registry = Registry()
+    runtime = RuntimeMetrics(registry)
+    load_started = time.perf_counter()
     loaded = ModelLoader.load(
         settings.model_id,
         device,
@@ -40,6 +61,7 @@ def build_default_bundle(settings: ServingSettings) -> ServiceBundle:
         revision=settings.revision,
         local_files_only=settings.local_files_only,
     )
+    load_seconds = time.perf_counter() - load_started
     tokenizer = TokenizerManager(
         TokenizerConfig(
             settings.model_id,
@@ -68,16 +90,34 @@ def build_default_bundle(settings: ServingSettings) -> ServiceBundle:
             max_tokens_per_step=settings.max_tokens_per_step,
             prefill_chunk_size=settings.prefill_chunk_size,
         ),
+        observer=runtime,
     )
+    sinks = []
+    if settings.langfuse_host and settings.langfuse_public_key and settings.langfuse_secret_key:
+        sinks.append(
+            LangfuseExporter(
+                settings.langfuse_host,
+                settings.langfuse_public_key,
+                settings.langfuse_secret_key,
+                registry,
+            ).submit
+        )
+    if settings.otel_endpoint:
+        sinks.append(RequestSpans(settings.otel_endpoint).record)
+    trace_sink = _fan_out(sinks) if sinks else None
     service = ReliableService(
         scheduler,
-        clock=__import__("time").monotonic,
+        clock=time.monotonic,
         config=ServiceConfig(
             default_deadline_seconds=settings.default_deadline_seconds
         ),
-        registry=Registry(),
+        registry=registry,
+        trace_sink=trace_sink,
         log=EventLog(),
     )
+    registry.gauge(
+        "engine_model_load_seconds", "Time to load the checkpoint at startup"
+    ).set(load_seconds)
     service.start()
     return ServiceBundle(
         service=service,

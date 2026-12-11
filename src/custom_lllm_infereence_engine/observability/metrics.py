@@ -5,6 +5,7 @@ allowed set. Request IDs, prompts and other per-request values can never become
 labels, so the number of series is bounded by configuration, not by traffic.
 """
 
+import time
 from dataclasses import dataclass, field
 
 ALLOWED_VALUES: dict[str, frozenset[str]] = {
@@ -37,6 +38,8 @@ ALLOWED_VALUES: dict[str, frozenset[str]] = {
         }
     ),
     "sli": frozenset({"good", "bad", "excluded"}),
+    "phase": frozenset({"prefill", "decode", "mixed"}),
+    "export": frozenset({"sent", "dropped", "failed"}),
     "kind": frozenset({"transient", "permanent", "transport", "worker"}),
     "state": frozenset({"closed", "open", "half_open"}),
     # Gateway routes and response classes. Fixed sets, so a path never becomes a label.
@@ -119,8 +122,10 @@ class Histogram:
         self.buckets = buckets
         self.counts: dict[tuple[str, ...], list[int]] = {}
         self.sums: dict[tuple[str, ...], float] = {}
+        # The latest exemplar per series and bucket: (value, labels, unix time).
+        self.exemplars: dict[tuple[str, ...], dict[int, tuple[float, dict, float]]] = {}
 
-    def observe(self, value: float, **labels: str) -> None:
+    def observe(self, value: float, *, exemplar: dict[str, str] | None = None, **labels: str) -> None:
         key = _check_labels(self.labels, labels)
         row = self.counts.setdefault(key, [0] * (len(self.buckets) + 1))
         for index, bound in enumerate(self.buckets):
@@ -128,6 +133,12 @@ class Histogram:
                 row[index] += 1
         row[-1] += 1
         self.sums[key] = self.sums.get(key, 0.0) + value
+        if exemplar:
+            bucket = next(
+                (i for i, bound in enumerate(self.buckets) if value <= bound),
+                len(self.buckets),
+            )
+            self.exemplars.setdefault(key, {})[bucket] = (value, dict(exemplar), time.time())
 
     @property
     def samples(self) -> dict:
@@ -172,25 +183,39 @@ class Registry:
             )
         return total
 
-    def render(self) -> str:
-        """Prometheus text exposition."""
+    OPENMETRICS_CONTENT_TYPE = "application/openmetrics-text; version=1.0.0; charset=utf-8"
+    TEXT_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
+
+    def render(self, *, openmetrics: bool = False) -> str:
+        """Prometheus text exposition, or OpenMetrics when a scraper asks for exemplars."""
         lines = []
         for metric in self._metrics.values():
-            lines.append(f"# HELP {metric.name} {metric.help}")
-            lines.append(f"# TYPE {metric.name} {metric.kind}")
+            family = metric.name
+            if openmetrics and metric.kind == "counter" and family.endswith("_total"):
+                # OpenMetrics names the family without _total; the samples keep it.
+                family = family[: -len("_total")]
+            lines.append(f"# HELP {family} {metric.help}")
+            lines.append(f"# TYPE {family} {metric.kind}")
             if metric.kind == "histogram":
                 for key, row in sorted(metric.counts.items()):
                     base = dict(zip(metric.labels, key))
+                    exemplars = metric.exemplars.get(key, {}) if openmetrics else {}
                     for index, bound in enumerate(metric.buckets):
                         lines.append(
-                            _line(
-                                f"{metric.name}_bucket",
-                                {**base, "le": _num(bound)},
-                                row[index],
+                            _with_exemplar(
+                                _line(
+                                    f"{metric.name}_bucket",
+                                    {**base, "le": _num(bound)},
+                                    row[index],
+                                ),
+                                exemplars.get(index),
                             )
                         )
                     lines.append(
-                        _line(f"{metric.name}_bucket", {**base, "le": "+Inf"}, row[-1])
+                        _with_exemplar(
+                            _line(f"{metric.name}_bucket", {**base, "le": "+Inf"}, row[-1]),
+                            exemplars.get(len(metric.buckets)),
+                        )
                     )
                     lines.append(_line(f"{metric.name}_sum", base, metric.sums[key]))
                     lines.append(_line(f"{metric.name}_count", base, row[-1]))
@@ -199,6 +224,8 @@ class Registry:
                     lines.append(
                         _line(metric.name, dict(zip(metric.labels, key)), value)
                     )
+        if openmetrics:
+            lines.append("# EOF")
         return "\n".join(lines) + "\n"
 
 
@@ -211,3 +238,12 @@ def _line(name: str, labels: dict, value) -> str:
     suffix = f"{{{rendered}}}" if rendered else ""
     number = _num(value) if isinstance(value, (int, float)) else str(value)
     return f"{name}{suffix} {number}"
+
+
+def _with_exemplar(line: str, exemplar) -> str:
+    """Append an OpenMetrics exemplar to a bucket line: ``# {labels} value timestamp``."""
+    if exemplar is None:
+        return line
+    value, labels, stamp = exemplar
+    pairs = ",".join(f'{k}="{v}"' for k, v in labels.items())
+    return f"{line} # {{{pairs}}} {value!r} {stamp:.3f}"

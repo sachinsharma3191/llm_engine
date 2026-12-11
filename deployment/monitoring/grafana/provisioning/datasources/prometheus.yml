@@ -1,4 +1,5 @@
 # Grafana reads the engine's metrics from Prometheus. The uid is referenced by the dashboard.
+# Exemplars on latency and TTFT carry a trace_id; the link opens that request in Jaeger.
 apiVersion: 1
 datasources:
   - name: Prometheus
@@ -7,4 +8,15 @@ datasources:
     access: proxy
     url: http://prometheus:9090
     isDefault: true
+    editable: false
+    jsonData:
+      exemplarTraceIdDestinations:
+        - name: trace_id
+          datasourceUid: jaeger
+          urlDisplayLabel: Open in Jaeger
+  - name: Jaeger
+    uid: jaeger
+    type: jaeger
+    access: proxy
+    url: http://jaeger:16686
     editable: false

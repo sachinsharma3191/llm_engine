@@ -15,6 +15,7 @@ An iteration is:
    continue it.
 """
 
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from time import perf_counter
@@ -23,6 +24,7 @@ import torch
 
 from custom_lllm_infereence_engine.engine.device_util import same_device
 from custom_lllm_infereence_engine.engine.memory import KVCacheManager, OutOfBlocks
+from custom_lllm_infereence_engine.engine.scheduler.observer import SchedulerObserver
 from custom_lllm_infereence_engine.engine.runtime.engine import (
     FinishReason,
     GenerationResult,
@@ -71,6 +73,10 @@ class _Row:
         return len(self.tokens) - self.kv_len
 
 
+# Recent batch and token counts kept for summaries (mean and max over the window).
+STATS_WINDOW = 4096
+
+
 @dataclass
 class SchedulerStats:
     submitted: int = 0
@@ -82,8 +88,9 @@ class SchedulerStats:
     completed: int = 0
     cancelled: int = 0
     failed: int = 0
-    batch_sizes: list[int] = field(default_factory=list)
-    step_tokens: list[int] = field(default_factory=list)
+    # Recent windows only: an unbounded list grows with every step of a long-running server.
+    batch_sizes: deque[int] = field(default_factory=lambda: deque(maxlen=STATS_WINDOW))
+    step_tokens: deque[int] = field(default_factory=lambda: deque(maxlen=STATS_WINDOW))
 
 
 class ContinuousBatchingScheduler:
@@ -97,6 +104,7 @@ class ContinuousBatchingScheduler:
         policy: AdmissionPolicy | None = None,
         context_limit: int | None = None,
         clock: Callable[[], float] = perf_counter,
+        observer: SchedulerObserver | None = None,
     ) -> None:
         if not isinstance(tokenizer, TokenizerManager):
             raise TypeError("tokenizer must be a TokenizerManager")
@@ -113,6 +121,7 @@ class ContinuousBatchingScheduler:
         self._budget = ContextBudget(model_context_limit=limit)
         self._stop_ids = tokenizer.special_token_info.eos_token_ids
         self._clock = clock
+        self._observer = observer or SchedulerObserver()
         self._queue: WaitingQueue[_Row] = WaitingQueue(self._policy.max_waiting)
         self._active: dict[str, _Row] = {}
         self._known: set[str] = set()
@@ -130,7 +139,9 @@ class ContinuousBatchingScheduler:
             raise ValueError(f"Duplicate request ID {request.request_id!r}")
         validate_sampling(request.sampling_params)
         generator = make_generator(seed)
+        started = perf_counter()
         prompt = encode_prompt(self._tokenizer, request.prompt, budget=self._budget)
+        self._observer.tokenized(perf_counter() - started, len(prompt.input_ids))
         self._budget.validate(
             len(prompt.input_ids), request.sampling_params.max_new_tokens
         )
@@ -232,6 +243,11 @@ class ContinuousBatchingScheduler:
         for row, _ in ready:
             if row.state.prefill_start_time is None:
                 row.state.prefill_start_time = perf_counter()
+        prefill_tokens = sum(
+            count for row, count in ready if not row.state.generated_token_ids
+        )
+        decode_tokens = sum(count for _, count in ready) - prefill_tokens
+        forward_started = perf_counter()
         try:
             logits = run_batch(self._model, self._kv, batch)
         except Exception as exc:  # noqa: BLE001 - fail the rows in this batch only
@@ -240,6 +256,12 @@ class ContinuousBatchingScheduler:
                 self._fail(row, f"{type(exc).__name__}: {exc}", events)
             return events
 
+        self._observer.forward(
+            seconds=perf_counter() - forward_started,
+            rows=len(ready),
+            prefill_tokens=prefill_tokens,
+            decode_tokens=decode_tokens,
+        )
         self.stats.batch_sizes.append(len(ready))
         self.stats.step_tokens.append(sum(count for _, count in ready))
         for (row, count), row_logits in zip(ready, logits):
@@ -297,6 +319,7 @@ class ContinuousBatchingScheduler:
                 return False
 
     def _preempt(self, row: _Row) -> None:
+        self._observer.preempted()
         self._kv.release(row.request_id)
         del self._active[row.request_id]
         row.kv_len = 0

@@ -46,6 +46,8 @@ from custom_lllm_infereence_engine.observability.reports import (
 from custom_lllm_infereence_engine.reliability import BreakerOpenError, NotAcceptingError
 
 from .runtime import EngineRuntime, ServiceBundle
+from custom_lllm_infereence_engine.observability import Registry
+
 from .schemas import ChatCompletionRequest, ChatEndRequest, CompletionRequest
 from .settings import ServingSettings
 
@@ -423,9 +425,15 @@ def create_app(
         return {"state": current.bundle.service.state.value}
 
     @app.get("/metrics")
-    async def metrics():
+    async def metrics(request: Request):
         service = runtime().bundle.service
         service.refresh_process_gauges()
+        # Exemplars exist only in OpenMetrics; a plain Prometheus text scrape gets no exemplars.
+        if "application/openmetrics-text" in request.headers.get("accept", ""):
+            return PlainTextResponse(
+                service.registry.render(openmetrics=True),
+                media_type=Registry.OPENMETRICS_CONTENT_TYPE,
+            )
         return PlainTextResponse(service.registry.render())
 
     @app.get("/v1/observability/links")
@@ -435,6 +443,7 @@ def create_app(
             "prometheus": settings.prometheus_url,
             "grafana": settings.grafana_url,
             "langfuse": settings.langfuse_url,
+            "jaeger": settings.jaeger_url,
             "metrics": "/metrics",
             "reports": "/v1/reports",
         }

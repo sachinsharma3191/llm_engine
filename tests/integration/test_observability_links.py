@@ -27,6 +27,7 @@ def test_links_report_each_configured_tool(tokenizer):
         prometheus_url="http://localhost:9090",
         grafana_url="http://localhost:3002",
         langfuse_url="http://localhost:3001",
+        jaeger_url="http://localhost:16686",
     ) as client:
         wait_until_ready(client)
         body = client.get("/v1/observability/links").json()
@@ -34,6 +35,7 @@ def test_links_report_each_configured_tool(tokenizer):
         "prometheus": "http://localhost:9090",
         "grafana": "http://localhost:3002",
         "langfuse": "http://localhost:3001",
+        "jaeger": "http://localhost:16686",
         "metrics": "/metrics",
         "reports": "/v1/reports",
     }
@@ -44,6 +46,7 @@ def test_a_tool_that_is_not_deployed_is_null(tokenizer):
         wait_until_ready(client)
         body = client.get("/v1/observability/links").json()
     assert body["prometheus"] is None and body["grafana"] is None and body["langfuse"] is None
+    assert body["jaeger"] is None
     assert body["metrics"] == "/metrics"
 
 

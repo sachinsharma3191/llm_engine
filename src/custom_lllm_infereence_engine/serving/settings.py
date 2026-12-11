@@ -1,7 +1,7 @@
 """Serving configuration. Read from the environment with explicit defaults."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 DEFAULT_SYSTEM_PROMPT = (
@@ -49,6 +49,13 @@ class ServingSettings:
     prometheus_url: str | None = None
     grafana_url: str | None = None
     langfuse_url: str | None = None
+    jaeger_url: str | None = None
+    # Request traces go to Langfuse only when all three are set. The secret is never printed.
+    langfuse_host: str | None = None
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = field(default=None, repr=False)
+    # OTLP/HTTP collector base URL for request spans. None disables span export.
+    otel_endpoint: str | None = None
 
     def __post_init__(self) -> None:
         if self.report_sample_seconds < 0:
@@ -113,4 +120,9 @@ class ServingSettings:
             prometheus_url=read("PROMETHEUS_URL", str, base.prometheus_url),
             grafana_url=read("GRAFANA_URL", str, base.grafana_url),
             langfuse_url=read("LANGFUSE_URL", str, base.langfuse_url),
+            jaeger_url=read("JAEGER_URL", str, base.jaeger_url),
+            langfuse_host=read("LANGFUSE_HOST", str, base.langfuse_host),
+            langfuse_public_key=read("LANGFUSE_PUBLIC_KEY", str, base.langfuse_public_key),
+            langfuse_secret_key=read("LANGFUSE_SECRET_KEY", str, base.langfuse_secret_key),
+            otel_endpoint=read("OTEL_ENDPOINT", str, base.otel_endpoint),
         )

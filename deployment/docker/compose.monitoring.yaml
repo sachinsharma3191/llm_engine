@@ -8,6 +8,8 @@
 #   Prometheus  http://localhost:${PROMETHEUS_PORT:-9090}
 #   Grafana     http://localhost:${GRAFANA_PORT:-3002}   (admin / GRAFANA_ADMIN_PASSWORD)
 #   Langfuse    http://localhost:${LANGFUSE_PORT:-3001}
+#   Jaeger      http://localhost:${JAEGER_PORT:-16686}
+#   Gateway     http://localhost:${GATEWAY_PORT:-8090}
 services:
   # Tells the model service where operators open each tool (shown by /v1/observability/links).
   model-service:
@@ -15,12 +17,19 @@ services:
       ENGINE_PROMETHEUS_URL: http://localhost:${PROMETHEUS_PORT:-9090}
       ENGINE_GRAFANA_URL: http://localhost:${GRAFANA_PORT:-3002}
       ENGINE_LANGFUSE_URL: http://localhost:${LANGFUSE_PORT:-3001}
+      # Container-network address for the exporter, and the project keys created below.
+      ENGINE_LANGFUSE_HOST: http://langfuse:3000
+      ENGINE_LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      ENGINE_LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      ENGINE_OTEL_ENDPOINT: http://jaeger:4318
+      ENGINE_JAEGER_URL: http://localhost:${JAEGER_PORT:-16686}
 
   prometheus:
     image: prom/prometheus:v3.5.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=7d
+      - --enable-feature=exemplar-storage
     volumes:
       - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ../monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -29,6 +38,44 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+
+  # The gateway measures what clients see (gateway_client_outcomes_total). It proxies to the
+  # model service directly, so it is an observed path beside the nginx entry point.
+  gateway:
+    # Same image the main stack builds (custom-lllm-engine-backend:local).
+    image: custom-lllm-engine-backend:local
+    command:
+      - uvicorn
+      - custom_lllm_infereence_engine.gateway.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+    environment:
+      ENGINE_MODEL_SERVICE_URL: http://model-service:8000
+      ENGINE_REPORTS_DIR: /home/engine/var/reports
+    volumes:
+      - gateway-reports:/home/engine/var/reports
+    ports:
+      - "${GATEWAY_PORT:-8090}:8080"
+    # The image's healthcheck probes the model service on port 8000; the gateway listens on 8080.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/health/live', timeout=4).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    depends_on:
+      model-service:
+        condition: service_healthy
+
+  # Receives OpenTelemetry spans (OTLP/HTTP on 4318) and shows them in its UI.
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "${JAEGER_PORT:-16686}:16686"
 
   grafana:
     image: grafana/grafana:11.6.1
@@ -74,6 +121,17 @@ services:
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?set LANGFUSE_NEXTAUTH_SECRET in deployment/docker/.env}
       SALT: ${LANGFUSE_SALT:?set LANGFUSE_SALT in deployment/docker/.env}
       TELEMETRY_ENABLED: "false"
+      # Headless setup: creates the organisation, project, admin user and the project keys
+      # the engine exports traces with, so no manual sign-up is needed.
+      LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID:-engine-local}
+      LANGFUSE_INIT_ORG_NAME: engine-local
+      LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_INIT_PROJECT_ID:-engine}
+      LANGFUSE_INIT_PROJECT_NAME: engine
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?set LANGFUSE_PUBLIC_KEY in deployment/docker/.env}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?set LANGFUSE_SECRET_KEY in deployment/docker/.env}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:-engine-admin@engine.local}
+      LANGFUSE_INIT_USER_NAME: ${LANGFUSE_INIT_USER_NAME:-engine-admin}
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:?set LANGFUSE_INIT_USER_PASSWORD in deployment/docker/.env}
     ports:
       - "${LANGFUSE_PORT:-3001}:3000"
     depends_on:
@@ -83,3 +141,4 @@ services:
 volumes:
   grafana-data: {}
   langfuse-db-data: {}
+  gateway-reports: {}

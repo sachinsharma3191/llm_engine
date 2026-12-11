@@ -10,6 +10,7 @@ anything.
 
 import dataclasses
 import sys
+import time
 from dataclasses import dataclass, field
 
 try:  # POSIX only; the process gauges are simply absent elsewhere.
@@ -24,6 +25,7 @@ from custom_lllm_infereence_engine.engine.scheduler import (
     QueueFullError,
     TokenEvent,
 )
+from custom_lllm_infereence_engine.observability.traceids import trace_id_for
 from custom_lllm_infereence_engine.observability import EventLog, Registry
 
 from .breaker import BreakerConfig, BreakerState, CircuitBreaker
@@ -89,8 +91,10 @@ class ReliableService:
         registry: Registry | None = None,
         log: EventLog | None = None,
         retry: RetryPolicy | None = None,
+        trace_sink=None,
     ) -> None:
         self._scheduler = scheduler
+        self._trace_sink = trace_sink
         self._clock = clock
         self._config = config or ServiceConfig()
         self._retry = retry or RetryPolicy(self._config.max_attempts)
@@ -126,6 +130,10 @@ class ReliableService:
         )
         self._kv_cached = self.registry.gauge(
             "engine_kv_blocks_cached", "Reclaimable prefix-cache blocks"
+        )
+        self._prefix_hits = self.registry.gauge(
+            "engine_kv_prefix_block_hits",
+            "Prefix-cache block hits since start (the KV manager's cumulative count)",
         )
         self._latency = self.registry.histogram(
             "engine_request_seconds",
@@ -354,7 +362,9 @@ class ReliableService:
         now = self._clock()
         if tracked.first_token_at is None:
             tracked.first_token_at = now
-            self._ttft.observe(now - tracked.submitted_at)
+            self._ttft.observe(
+                now - tracked.submitted_at, exemplar={"trace_id": trace_id_for(rid)}
+            )
         else:
             self._itl.observe(now - tracked.last_token_at)
         tracked.last_token_at = now
@@ -379,6 +389,37 @@ class ReliableService:
                 result, finish_reason=reason
             )
         self._terminate(rid, reason)
+
+    def _emit_trace(self, rid, outcome, reason, tracked, now, latency) -> None:
+        """Hand one terminal record to the trace sink. A sink error never reaches the request."""
+        result = self._scheduler.results.get(rid)
+        first, last = tracked.first_token_at, tracked.last_token_at
+        record = {
+            "request_id": rid,
+            "outcome": outcome,
+            "finish_reason": reason.value,
+            # Wall-clock end time, so exported traces line up with other systems.
+            "finished_at": time.time(),
+            "latency_seconds": latency,
+            "queue_delay_seconds": (
+                None if tracked.admitted_at is None
+                else tracked.admitted_at - tracked.submitted_at
+            ),
+            "ttft_seconds": None if first is None else first - tracked.submitted_at,
+            "tpot_seconds": (
+                (last - first) / (tracked.tokens - 1)
+                if first is not None and last is not None and tracked.tokens > 1
+                else None
+            ),
+            "prompt_tokens": None if result is None else len(result.prompt_token_ids),
+            "generated_tokens": (
+                tracked.tokens if result is None else len(result.generated_token_ids)
+            ),
+        }
+        try:
+            self._trace_sink(record)
+        except Exception:  # noqa: BLE001 - tracing must never affect the request path
+            self._log.event("trace_sink_error", request_id=rid)
 
     def _terminate(self, rid: str, reason: FinishReason) -> None:
         if rid in self._terminal:
@@ -408,7 +449,9 @@ class ReliableService:
         now = self._clock()
         latency = None if tracked is None else now - tracked.submitted_at
         if tracked is not None:
-            self._latency.observe(latency, outcome=outcome)
+            self._latency.observe(
+                latency, outcome=outcome, exemplar={"trace_id": trace_id_for(rid)}
+            )
             if outcome == "completed" and tracked.last_token_at is not None:
                 # TPOT spans first to last token; the finish event comes later and is
                 # reported separately so teardown cannot inflate the per-token time.
@@ -418,6 +461,8 @@ class ReliableService:
                         (tracked.last_token_at - tracked.first_token_at)
                         / (tracked.tokens - 1)
                     )
+        if self._trace_sink is not None and tracked is not None:
+            self._emit_trace(rid, outcome, reason, tracked, now, latency)
         self.slo.record_outcome(outcome, latency)
         if outcome == "completed" and latency is not None:
             if latency <= self._config.slo.latency_threshold_seconds:
@@ -548,3 +593,4 @@ class ReliableService:
         self._active.set(self.active_requests())
         self._kv_active.set(kv["active"])
         self._kv_cached.set(kv["cached"])
+        self._prefix_hits.set(self._scheduler._kv.stats()["prefix_block_hits"])
